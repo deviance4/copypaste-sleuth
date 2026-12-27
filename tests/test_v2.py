@@ -262,16 +262,18 @@ class S1Tests(_ServerCase):
             self.assertEqual(sum(1 for p in paths if p.endswith("/citations")), 11)
             qres = [q for p, q in srv.requests if p == "/questions/results"][0]
             slugs = qres["slugs"][0].split(",")
-            self.assertLessEqual(len(slugs), 20)
+            self.assertLessEqual(len(slugs), 50)
             self.assertEqual(len(slugs), len(set(slugs)))
             self.assertIn("software-productivity-q2", slugs)   # 추천 wording comes first
+            self.assertIn("budget-friendly-wi-fi-routers-ko", slugs)   # tracked brand overview question (0 discovery calls)
         conn = dbm.connect(str(db_file))
         try:
-            self.assertEqual(conn.execute("SELECT COUNT(*) FROM question_results").fetchone()[0], len(slugs))
-            r = conn.execute("SELECT * FROM question_results LIMIT 1").fetchone()
+            # the seed now carries its own collected rows; count only what this run wrote
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM question_results WHERE week_start='2027-01-03'").fetchone()[0], len(slugs))
+            r = conn.execute("SELECT * FROM question_results WHERE week_start='2027-01-03' LIMIT 1").fetchone()
             self.assertEqual(r["week_start"], "2027-01-03")
             self.assertIn("response_text", r.keys())
-            self.assertGreater(conn.execute("SELECT COUNT(*) FROM category_citations").fetchone()[0], 0)
+            self.assertGreater(conn.execute("SELECT COUNT(*) FROM category_citations WHERE week_start='2027-01-03'").fetchone()[0], 0)
         finally:
             conn.close()
 
@@ -468,6 +470,9 @@ def _s4_db() -> tuple[str, Path]:
     dbm.seed_database(str(db_file), ROOT / "seed" / "flips.seed.json")
     conn = dbm.connect(str(db_file))
     try:
+        # start from a seed without collected S4 rows so the fixture is the only data
+        conn.execute("DELETE FROM question_results")
+        conn.execute("DELETE FROM category_citations")
         rows = [
             ("budget-friendly-wi-fi-routers-ko", "가성비 좋은 와이파이 공유기는?", "2026-12-27",
              "serpapi/google-ai-overview", "Google AI Overview",
@@ -517,6 +522,7 @@ class S4Tests(_ServerCase):
             self.assertIsNone(none["ai_excerpt"])
             # S4 데이터가 없는 DB → None
             conn2 = dbm.memory_from_seed()
+            conn2.execute("DELETE FROM question_results")
             self.assertIsNone(sleuth.analyze(sleuth.Index(conn2), sleuth.SAMPLES[0]["text"])["ai_excerpt"])
             conn2.close()
         finally:
@@ -524,9 +530,35 @@ class S4Tests(_ServerCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_s4_block_renders_only_with_data_and_has_no_forbidden_words(self):
-        # without question_results (live seed): block is cleanly omitted
-        html = _get(_BASE, "/sample/1")[2].decode("utf-8")
-        self.assertNotIn("실제 AI 답변 원문", html)
+        # without question_results (stripped seed): block is cleanly omitted
+        tmp0 = Path(tempfile.mkdtemp())
+        db0 = tmp0 / "flips.db"
+        dbm.seed_database(str(db0), ROOT / "seed" / "flips.seed.json")
+        c0 = dbm.connect(str(db0))
+        c0.execute("DELETE FROM question_results")
+        c0.execute("DELETE FROM category_citations")
+        c0.commit()
+        c0.close()
+        old = app_mod.Handler.db_file
+        app_mod.Handler.db_file = str(db0)
+        httpd0 = ThreadingHTTPServer(("127.0.0.1", 0), app_mod.Handler)
+        base0 = f"http://127.0.0.1:{httpd0.server_address[1]}"
+        threading.Thread(target=httpd0.serve_forever, daemon=True).start()
+        try:
+            html = _get(base0, "/sample/1")[2].decode("utf-8")
+            self.assertNotIn("실제 AI 답변 원문", html)
+        finally:
+            httpd0.shutdown()
+            httpd0.server_close()
+            app_mod.Handler.db_file = old
+            shutil.rmtree(tmp0, ignore_errors=True)
+        # the live seed (collected S4 rows) renders the block on every sample
+        for n in (1, 2, 3):
+            live = _get(_BASE, f"/sample/{n}")[2].decode("utf-8")
+            self.assertIn("실제 AI 답변 원문 · 인용 출처", live, n)
+            self.assertEqual(live.count('class="ai-quote"'), 1, n)
+            for w in FORBIDDEN_V2:
+                self.assertNotIn(w, live, (n, w))
         # with question_results in a separate server
         db_file, tmp = _s4_db()
         old = app_mod.Handler.db_file

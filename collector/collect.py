@@ -257,7 +257,24 @@ def pick_question_slugs(questions: list[dict], keep: int) -> list[str]:
     return out
 
 
-def refresh_s4(conn: sqlite3.Connection, client: GenRankClient, *, max_slugs: int = 20) -> dict:
+def overview_question_slugs(conn: sqlite3.Connection) -> list[str]:
+    """Question slugs already listed on the stored brand overviews (active first) — no discovery calls."""
+    active: list[str] = []
+    retired: list[str] = []
+    for (payload,) in conn.execute("SELECT payload FROM entity_overviews ORDER BY rowid").fetchall():
+        try:
+            data = json.loads(payload)
+        except (TypeError, ValueError):
+            continue
+        for q in data.get("questions") or []:
+            slug = q.get("slug")
+            if not slug or slug in active or slug in retired:
+                continue
+            (active if q.get("status") == "active" else retired).append(slug)
+    return active + retired
+
+
+def refresh_s4(conn: sqlite3.Connection, client: GenRankClient, *, max_slugs: int = 50) -> dict:
     """S4: raw answers per question surface (GET /questions/results) — quota = number of questions returned."""
     now = utcnow()
     slugs: list[str] = []
@@ -266,6 +283,10 @@ def refresh_s4(conn: sqlite3.Connection, client: GenRankClient, *, max_slugs: in
         for slug in pick_question_slugs(data.get("questions") or [], keep):
             if slug not in slugs:
                 slugs.append(slug)
+    # tracked brands' own question slugs (already in the seed) — so the samples/user sentences about them also match
+    for slug in overview_question_slugs(conn):
+        if slug not in slugs:
+            slugs.append(slug)
     slugs = slugs[:max_slugs]
     summary = {"slugs": len(slugs), "responses_saved": 0, "questions_returned": 0}
     if not slugs:
@@ -346,7 +367,7 @@ def print_plan(with_s4: bool, only_questions: bool) -> None:
     if with_s4 or only_questions:
         lines += [f"GET /categories/{k}/questions?language=ko&limit={lim}  (keep {keep})"
                   for k, lim, keep in S4_CATEGORY_PICKS]
-        lines += ["GET /questions/results?slugs=…&language=ko  (quota = number of questions returned, ≤20)"]
+        lines += ["GET /questions/results?slugs=…&language=ko  (quota = number of questions returned, ≤50)"]
         lines += [f"GET /categories/{k}/citations?language=ko&limit=20&urls=3"
                   for k in list(dict.fromkeys(list(TRACKED_KEYS) + ["software-productivity"]))]
     for ln in lines:

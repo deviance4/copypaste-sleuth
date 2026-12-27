@@ -35,8 +35,8 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 | `GET /api/v2/categories?language=ko&limit=1000` | 카테고리 622개 + 상위 3(`leaders_json`) | 561개 TOP3 |
 | `GET /api/v2/categories/{key}/rankings?language=ko&limit=10` | 추적 10개 카테고리 TOP10 + `previous_rank` → 추천 유통기한 배지·1위 교체 | 100행 |
 | `GET /api/v2/entities/{id}/overview?language=ko` | 질문별 4주 언급률(6개 AI 표면)·함께 언급(후속 답장 대조 메모)·4주 추이 | 브랜드 6개 |
-| `GET /api/v2/categories/{key}/questions?language=ko&limit=20` | S4 대표 질문 후보 (수집기 `--with-s4`) | 질문 15~16개 |
-| `GET /api/v2/questions/results?slugs=…&language=ko` | S4 실제 AI 답변 원문(`response_text`)·인용 출처 — 반환 질문 수만큼 한도 차감 | 시드에 수집분만 |
+| `GET /api/v2/categories/{key}/questions?language=ko&limit=20` | S4 대표 질문 후보 (수집기 `--with-s4`) + 추적 브랜드 overview 질문 29개(질문 목록 호출 0회) | 질문 45개 |
+| `GET /api/v2/questions/results?slugs=…&language=ko` | S4 실제 AI 답변 원문(`response_text`)·인용 출처 — 반환 질문 수만큼 한도 차감 | 45질문 × 6표면 263응답 (2026-12-27) |
 | `GET /api/v2/categories/{key}/citations?language=ko&limit=20&urls=3` | 카테고리별 AI 인용 도메인 (`/chat` 링크 교차) | 카테고리 11개 |
 
 - **키 격리**: `GENRANK_API_KEY`는 `collector/genrank_client.py`만 환경변수로 읽어 `Authorization` 헤더에 넣습니다. `server/`·`server/static/*`·`seed/flips.seed.json`·`server/static/brand_dict.json`·README·화면에 키·이메일·전화번호 0건(`scripts/build_public_seed.py`·`scripts/build_brand_dict.py` 누출 스캔). 웹 서버는 요청 시 GenRank.com API를 호출하지 않습니다(API 호출 0회).
@@ -53,7 +53,7 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 1. **내 검거함 (무로그인 localStorage)** — 영수증의 `[검거함에 보관]` → 헤더 우측 `검거함 (N)` 배지(저장 0건이면 빈 점선 박스 숨김, 1건 이상이면 첫 화면 "내 검거함 — 저장 N건 · 다음 측정 주 2027-01-03(일) · D-n" 목록 박스 노출)에서 저장 시점 vs 현재 순위 비교(추천 유통기한 지남 ▲▼) · 다시 열기 · 지우기.
 2. **매주 일요일 재검거 알림 `.ics`** — `GET /watch/{id}.ics` (RFC 5545 · `RRULE:FREQ=WEEKLY;BYDAY=SU` · 일 09:00 KST · `VALARM`), 추천 유통기한 배지(`previous_rank`·4주 `trend`·`flips`) · 후속 답장 대조 메모(동시언급 1위, 관찰 기록만 — 단정하지 않음).
 3. **카톡 단톡방 `.txt` 통째 로컬 검거 `/chat`** — 브라우저 `FileReader`로만 파싱(**서버 전송 0B**), PC·Android·iPhone 3형식(+CSV), 화자 A/B/C 익명으로 ① 순위 그대로 나열 ② 질문→답장 2분 내 장문(≥80자) ③ 링크 교차(인용 도메인 vs `utm_`·`coupa.ng`·`link.coupang.com`·`?ref=` 패턴) ④ 최다 언급 브랜드 TOP3. 1클릭 `sample-room.txt` 체험.
-4. **실제 AI 답변 원문 · 인용 출처** — S4 `question_results`(표면 1개·1문장 발췌·인용 도메인·질문 원문 링크). 코드·수집기·테스트 준비 완료, 수집은 `collector/collect.py --with-s4`(일요일 자동 갱신 또는 수동).
+4. **실제 AI 답변 원문 · 인용 출처** — S4 `question_results`(표면 1개·1문장 발췌·인용 도메인·질문 원문 링크). 측정 주 2026-12-27 45질문·263응답 수집 완료 — 샘플 1·2·3 영수증에 실제 답변 발췌가 인쇄되며, 없는 브랜드는 블록을 통째로 생략합니다. 갱신은 `collector/collect.py --with-s4`(일요일 자동 갱신 또는 수동).
 
 **왜 275편·「맞장구」와 다른가**: 예선 275편 제목 전수 확인 당시 카톡·단톡·대화 내보내기(`.txt`) 분석작은 0편이었습니다. 평가 대상이 '브랜드'가 아니라 **사람이 보낸 대화**이고, 보여 주는 것은 대조 결과가 아니라 **대화의 정황(순서·시간·길이·링크·화자·주간 변화)**입니다. 첫 화면 3초 훅(미리 계산된 샘플 영수증 3장)과 감열지 영수증 톤은 그대로입니다.
 
