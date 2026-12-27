@@ -114,6 +114,8 @@ python3 scripts/build_public_seed.py
 
 Render 대시보드에서는 **New + → Blueprint** 로 이 저장소를 고르면 `render.yaml`이 그대로 적용됩니다. 환경 변수 `WFR_PUBLIC_URL`(발급된 `https://….onrender.com`)은 선택 값이며, 비워 두면 Render가 자동으로 넣는 `RENDER_EXTERNAL_URL`을 사용합니다. `GENRANK_API_KEY`는 웹 서비스가 API를 호출하지 않으므로 비워 두어도 됩니다(수집기를 같은 서비스에서 돌릴 때만 필요). 무료 플랜은 15분 유휴 후 슬립되며 다음 요청에서 콜드 스타트가 있습니다.
 
+**현재 배포 상태**: Blueprint `weekly-flip-radio`(서비스 ID `srv-dco8udkipgvc73emkji0`), `https://weekly-flip-radio.onrender.com`, Free · singapore · Python 3 · `main` 자동 배포. Render 환경변수는 `WFR_PUBLIC_URL`만 설정(`GENRANK_API_KEY`는 빈 값 — 웹 서버가 쓰지 않음). 호스팅본의 `/status` '오늘 API 호출'은 0건으로 보입니다: 공개 시드에 `api_calls`·`http_cache`를 넣지 않았기 때문이며, 수집 로그는 로컬에만 남습니다. 주간 갱신은 아직 로컬 수집기(systemd)가 만든 뒤 `scripts/build_public_seed.py` → 커밋·푸시로 배포본에 반영하는 방식입니다.
+
 ## 4. GenRank.com API v2 — 실제로 쓴 경로
 
 키는 서버 환경변수(`Authorization: Bearer $GENRANK_API_KEY`)로만 보내고, **저장소·DB·로그·화면 어디에도 남기지 않습니다**.
@@ -214,13 +216,13 @@ GenRank.com 응답의 숫자를 그대로 옮기는 데서 그치지 않고, **�
 - **음성 합성(TTS)**: 대본 6줄을 한국어 뉴럴 보이스 `ko-kr-podcaster-9`로 합성해 MP3로 인코딩(24kHz 모노 64kbps, 447,596바이트, 실측 **55.87초**). 합성 뒤 실측 길이에 맞춰 자막 타임스탬프를 비례 재계산(`scripts/apply_audio.py`)했고, 음성 파일 자체는 `.gitignore`로 저장소에서 제외했습니다.
 - **스크린샷**: Playwright + Chromium 헤드리스(로컬 실행)로 실캡처.
 - **사람이 한 일**: 작품 확정, 2026-12-27 실제 API 수집 방향과 한도 절약 기준 제시, 머지·배포·제출 판단.
-- **아직 안 한 것**: 외부 배포(SSR 공개 주소)·시연 영상·공모전 제출. (TTS 합성과 GitHub 공개 저장소 푸시는 완료)
+- **아직 안 한 것**: 시연 영상·공모전 제출. (TTS 합성·GitHub 공개 저장소 푸시·Render 무료 배포는 완료 — <https://weekly-flip-radio.onrender.com>)
 
 ## 12. 알려진 한계와 다음 단계
 
 1. **음성 TTS 합성(완료)**: `data/audio/2026-12-27.mp3` — **55.87초**, `ko-kr-podcaster-9`. 서버가 `GET /audio/2026-12-27.mp3`로 Range `206` 서빙하고, 플레이어는 `<audio>` 재생 위치에 맞춰 자막을 넘깁니다(음성이 없는 회차는 60초 타이머 폴백). 다만 주간 TTS 합성은 아직 `scripts/apply_audio.py` 수동 실행 단계입니다.
 2. **표본 확대**: 오늘은 일요일 한도 때문에 10개 카테고리만 수집(622개 중). 평일 `poller.py scan --max 120`으로 넓히고, `tracked_categories`가 늘면 구독 목록도 자동으로 늘어납니다.
-3. **GitHub 연결·배포**: 공개 저장소 푸시는 완료(<https://github.com/deviance4/weekly-flip-radio>). 외부 배포 주소(SSR)·시연 영상·공모전 제출은 아직 하지 않았습니다. 배포 시 `WFR_PUBLIC_URL`을 설정하면 canonical·og:image·RSS·.ics가 절대 URL로 바뀝니다.
+3. **GitHub 연결·배포(완료)**: 공개 저장소 <https://github.com/deviance4/weekly-flip-radio>(`main`) · Render 무료 Web Service <https://weekly-flip-radio.onrender.com> (`render.yaml` Blueprint, Free, region singapore, `main` autoDeploy, 서비스 ID `srv-dco8udkipgvc73emkji0`). `WFR_PUBLIC_URL`을 설정해 canonical·og:image·RSS·.ics가 HTTPS 절대 URL로 나옵니다. 무료 인스턴스는 15분 유휴 후 슬립(첫 응답 콜드 스타트)이고 디스크가 휘발성이라 재시작 때마다 `seed/flips.seed.json`에서 DB를 재구성합니다. 다음 주 회차는 로컬 수집기 → `scripts/build_public_seed.py` → 커밋·푸시로 반영합니다. 시연 영상·공모전 제출은 아직 하지 않았습니다.
 4. **아카이브 누적**: 다음 주 측정이 쌓이면 `/archive`와 `/episode/{week}`에 회차가 추가됩니다(테이블·라우트는 지금 그대로 동작).
 
 ## 13. GitHub 공개 저장소
