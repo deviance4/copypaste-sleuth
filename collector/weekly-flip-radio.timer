@@ -1,0 +1,15 @@
+# /etc/systemd/system/weekly-flip-radio.timer
+# GenRank.com's Korean weekly run starts Sunday 00:00 KST and finishes around 01:30 KST
+# (2026-12-27 run: completed 01:29 KST). Try at 02:10 and again at 06:30 before the morning.
+[Unit]
+Description=Weekly Flip Radio — Sunday morning collection (GenRank.com weekly edition)
+
+[Timer]
+OnCalendar=Sun *-*-* 02:10:00 Asia/Seoul
+OnCalendar=Sun *-*-* 06:30:00 Asia/Seoul
+Persistent=true
+AccuracySec=30s
+Unit=weekly-flip-radio.service
+
+[Install]
+WantedBy=timers.target

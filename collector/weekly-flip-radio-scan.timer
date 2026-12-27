@@ -1,0 +1,12 @@
+# /etc/systemd/system/weekly-flip-radio-scan.timer
+# Monday 09:00 KST (after the Sunday quota resets to the weekday 1,000/day).
+[Unit]
+Description=Weekly Flip Radio — Monday morning bulk scan
+
+[Timer]
+OnCalendar=Mon *-*-* 09:00:00 Asia/Seoul
+Persistent=true
+Unit=weekly-flip-radio-scan.service
+
+[Install]
+WantedBy=timers.target

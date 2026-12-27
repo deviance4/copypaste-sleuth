@@ -1,0 +1,13 @@
+# Weekly Flip Radio — categories the weekly poller follows (one GenRank.com category key per line).
+# Seeded on 2026-12-27 with the 10 categories below (6 had a #1 flip that day).
+# Weekday quota is 1,000/day: widen this list with `poller.py scan --max 100` or add keys here.
+products-electronics-networking
+products-electronics-speakers
+content-gaming-console
+products-sports-running
+products-electronics-peripherals
+software-entertainment-musicstreaming
+products-food-coffee
+products-vehicles-ev
+products-pets-cat-food
+products-health-sports-nutrition

@@ -1,0 +1,30 @@
+# secrets & local env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+
+# local data (raw API responses, SQLite store, generated audio, TTS input)
+data/raw/
+data/audio/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# os / editor
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# local test output / cache
+scratch/
+.cache/
