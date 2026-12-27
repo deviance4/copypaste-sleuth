@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 
 from common.weekcode import (
     genrank_category_url,
@@ -22,8 +23,11 @@ from common.weekcode import (
     genrank_home,
     genrank_question_url,
     korean_date,
+    next_refresh_info,
+    next_week_start,
     week_code,
 )
+from server import sleuth as sleuth_mod
 
 SITE_NAME = "복붙 감별소"
 HOOK = "친구가 카톡으로 보낸 그 추천, AI 복붙임?"
@@ -118,11 +122,13 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
     base = (site_url or "").rstrip("/")
     og_image = f"{base}{og_path}"
     canonical = f"{base}{path}"
-    nav = [("/", "검거소", "home"), ("/sample/1", "샘플 영수증", "sample"), ("/status", "데이터 출처", "status")]
+    nav = [("/", "검거소", "home"), ("/chat", "단톡방 .txt", "chat"), ("/sample/1", "샘플 영수증", "sample"),
+           ("/status", "데이터 출처", "status")]
     nav_html = "".join(
         f'<a href="{href}"{" aria-current=\"page\"" if key == active else ""}>{label}</a>'
         for href, label, key in nav
     )
+    nri = next_refresh_info(week)
     head = render_head(title, description, og_image, canonical, og_type=og_type, extra=extra_head)
     return f"""<!doctype html>
 <html lang="ko">
@@ -144,9 +150,9 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
 </main>
 <footer class="colophon">
   <div class="colophon-inner">
-    <p class="source-line">출처: GenRank.com · 측정 주 {esc(week)} · {_ext(genrank_home(), "GenRank.com 한국어 인덱스 ↗")}</p>
+    <p class="source-line">출처: GenRank.com · 측정 주 {esc(week)} · 다음 자동 갱신 {esc(nri['refresh_at'])} ({esc(nri['dday'])}) · GitHub Actions <span class="mono">weekly-refresh.yml</span> · {_ext(genrank_home(), "GenRank.com 한국어 인덱스 ↗")}</p>
     <p>복붙 감별소는 GenRank.com 공개 API v2로 받은 AI 추천 순위·표면 언급 기록과 붙여넣은 문장을 대조해 <strong>의심 신호</strong>를 보여줍니다. 복붙 여부를 단정하지 않으며, GenRank.com 순위는 AI 답변에서 이름이 오른 정도를 잰 것으로 제품의 품질이나 판매 순위가 아닙니다.</p>
-    <p class="colophon-links"><a href="/status">데이터 출처·상태</a> · <a href="/sample/1">샘플 1</a> · <a href="/sample/2">샘플 2</a> · <a href="/sample/3">샘플 3</a> · <a href="/?state=empty">빈 결과 상태</a> · <a href="/?state=error">오류 폴백 상태</a></p>
+    <p class="colophon-links"><a href="/status">데이터 출처·상태</a> · <a href="/chat">카톡 단톡방 .txt 검거</a> · <a href="/sample/1">샘플 1</a> · <a href="/sample/2">샘플 2</a> · <a href="/sample/3">샘플 3</a> · <a href="/?state=empty">빈 결과 상태</a> · <a href="/?state=error">오류 폴백 상태</a></p>
   </div>
 </footer>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -294,12 +300,40 @@ def _brand_lines(res: dict, week: str) -> str:
             rec_html = '<span class="muted">순위 기록 없음</span>'
             links = ""
         ov_link = f' <a href="/brand/{esc(b["slug"])}">브랜드 기록 →</a>' if b.get("slug") else ""
+        mv = b.get("movement") or {}
+        flags = ""
+        if mv.get("flip"):
+            flags += f' <span class="flag flag-shelf">{esc(mv["flip"])}</span>'
+        elif mv.get("shift"):
+            flags += f' <span class="flag flag-shelf">{esc(mv["shift"])}</span>'
+        if mv.get("trend"):
+            flags += f' <span class="flag flag-trend">{esc(mv["trend"])}</span>'
         items.append(
             f'<li><mark class="hl">{esc(b["surface"])}</mark> → <strong>{esc(b["name"])}</strong> · {rec_html} '
-            f'{links}{ov_link}</li>'
+            f'{links}{ov_link}{flags}</li>'
         )
     return (f'<ol class="brand-lines">{"".join(items)}</ol>'
             f'<p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>')
+
+
+def _ai_excerpt_html(res: dict, week: str) -> str:
+    """S4: 실제 AI 답변 원문 1문장 발췌 + 인용 도메인 + 질문 원문 링크 — 표면 1개만, 없으면 블록 생략."""
+    ex = res.get("ai_excerpt")
+    if not ex:
+        return ""
+    doms = ex.get("domains") or []
+    dom_html = (f'<p class="ai-domains">이 답변이 인용한 출처: '
+                + " · ".join(f'<span class="mono">{esc(d)}</span>' for d in doms) + "</p>") if doms else ""
+    q_url = genrank_question_url(ex["slug"])
+    return f"""
+  <hr class="dash">
+  <section class="block ai-excerpt" aria-label="실제 AI 답변 원문 · 인용 출처">
+    <h3 class="block-title">실제 AI 답변 원문 · 인용 출처 <span class="label-sub">측정 주 {esc(ex.get('week') or week)}</span></h3>
+    <p class="ai-src-line">가장 닮은 실제 답변: <strong>{esc(ex["model_name"])}</strong> — 「{esc(ex["question_text"])}」</p>
+    <blockquote class="ai-quote">“{esc(ex["excerpt"])}”</blockquote>
+    {dom_html}
+    <p class="match-links"><a href="{esc(q_url)}" target="_blank" rel="noopener">GenRank 질문 원문 →</a> <span class="src">출처: GenRank.com · 측정 주 {esc(ex.get('week') or week)}</span></p>
+  </section>"""
 
 
 def _actions_html(res: dict, *, week: str, receipt_url: str, receipt_id: str, uid: str,
@@ -329,6 +363,25 @@ def _actions_html(res: dict, *, week: str, receipt_url: str, receipt_id: str, ui
         alts_html = '<p class="muted">동시 언급·대안 브랜드 기록이 없어요.</p>'
     open_btn = (f'<a class="btn btn-ghost" href="{esc(receipt_url)}">이 영수증 주소 열기</a>'
                 if (receipt_url and show_open) else "")
+    payload = sleuth_mod.vault_payload({**res, "id": receipt_id})
+    vault_json = esc(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    nri = next_refresh_info(week)
+    memo_html = ""
+    cm = res.get("co_memo")
+    if cm:
+        co = cm["co"]
+        br = cm["brand"]
+        memo_html = f"""
+    <div class="memo" data-memo-token="{esc(receipt_id)}">
+      <p class="action-title">⑤ 후속 답장 대조 메모 <span class="action-sub">GenRank 동시언급 1위 · 참고 지표</span></p>
+      <p class="memo-text">GenRank 동시언급 1위: <strong>{esc(co)}</strong> — {esc(cm['week'])} 측정 기준, AI 답변에서 {esc(br)}{sleuth_mod.josa(br, '와', '과')} 가장 자주 함께 언급된 브랜드입니다(함께 언급 {esc(cm['answers'])}회). 되묻기 질문을 보냈을 때 친구 답장에도 {esc(co)}{sleuth_mod.josa(co, '가', '이')} 이어지는지 관찰해 아래에 기록해 두세요. (단독으로 AI 복붙을 단정하는 근거는 아닙니다.)</p>
+      <div class="memo-btns" role="group" aria-label="후속 답장 관찰 기록">
+        <button type="button" class="btn btn-sm" data-memo-choice="seen" aria-pressed="false">후속 답장 등장</button>
+        <button type="button" class="btn btn-sm" data-memo-choice="other" aria-pressed="false">다른 브랜드 언급</button>
+        <button type="button" class="btn btn-sm" data-memo-choice="unchecked" aria-pressed="true">확인 전</button>
+      </div>
+      <p class="memo-state mono" data-memo-state>기록: 확인 전 (이 기기에만 저장)</p>
+    </div>"""
     return f"""
   <section class="block actions" aria-label="바로 할 일">
     <h3 class="block-title">바로 할 일</h3>
@@ -351,6 +404,15 @@ def _actions_html(res: dict, *, week: str, receipt_url: str, receipt_id: str, ui
       <summary>③ 동시 언급·대안 브랜드 열기</summary>
       {alts_html}
     </details>
+    <div class="keep">
+      <p class="action-title">④ 보관 · 매주 재검거 알림 <span class="action-sub">무로그인 · 이 기기 브라우저(localStorage)에만 저장 · 서버 전송 0</span></p>
+      <div class="share-btns">
+        <button type="button" class="btn btn-primary" data-vault-save data-vault="{vault_json}" data-toast="검거함에 보관했습니다 — 첫 화면 내 검거함에서 다시 볼 수 있어요">검거함에 보관</button>
+        <a class="btn" href="/watch/{esc(receipt_id)}.ics" download="copypaste-sleuth-weekly.ics">매주 일요일 재검거 알림(.ics)</a>
+      </div>
+      <p class="form-hint">.ics를 열면 매주 일요일 09:00 KST 반복 일정과 알림이 캘린더에 등록됩니다 · 다음 측정 주 {esc(nri['next_week_ko'])} ({esc(nri['dday'])})</p>
+    </div>
+    {memo_html}
     <p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>
   </section>"""
 
@@ -432,6 +494,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     <h3 class="block-title">적출 브랜드 {res["matched_count"]}곳</h3>
     {_brand_lines(res, week)}
   </section>
+  {_ai_excerpt_html(res, week)}
   <hr class="dash">
   {_actions_html(res, week=week, receipt_url=receipt_url, receipt_id=rid, uid=uid, show_open=show_open_link)}
   <footer class="receipt-foot">
@@ -455,12 +518,30 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
         f'<a class="sample-tab" href="#sample-{s["n"]}"><span class="sample-n mono">0{s["n"]}</span> {esc(s["label"])}</a>'
         for s, _ in sample_results
     )
+    nri = next_refresh_info(week)
+    mode_tabs = f"""
+<nav class="mode-tabs" aria-label="검거 방식 선택">
+  <a class="mode-tab" href="/" aria-current="page">문장 1개 붙여넣기</a>
+  <a class="mode-tab" href="/chat">카톡 대화방 .txt 통째 검거 · 로컬 0B</a>
+</nav>"""
+    vault_html = f"""
+<section class="vault" id="vault" aria-label="내 검거함" data-week="{esc(week)}" data-next-week="{esc(nri['next_week'])}" data-next-week-ko="{esc(nri['next_week_ko'])}">
+  <div class="vault-head">
+    <h2 class="vault-title">내 검거함</h2>
+    <p class="vault-meta mono" id="vault-meta">저장 <span id="vault-count">0</span>건 · 다음 측정 주 {esc(nri['next_week_at'])} · {esc(nri['dday'])}</p>
+  </div>
+  <p class="vault-empty" id="vault-empty">아직 없음 — 영수증에서 [검거함에 보관]을 누르면 여기에 쌓입니다. (이 기기의 브라우저에만 저장 · 서버 전송 0)</p>
+  <ul class="vault-list" id="vault-list"></ul>
+  <noscript><p class="vault-empty">내 검거함은 브라우저 저장소(localStorage)를 쓰므로 JavaScript가 필요합니다.</p></noscript>
+</section>"""
     return f"""
 <section class="hook">
   <p class="hook-kicker mono">AI 추천 복붙 감별 · 문장 포렌식 영수증</p>
   <h1 class="hook-title">친구가 카톡으로 보낸 그 추천, <span class="mark">AI 복붙임?</span></h1>
-  <p class="hook-sub">카톡·블로그·제안서에서 받은 <strong>추천 문장</strong>을 붙여넣으면, GenRank.com AI 추천 순위와 대조해 <strong>형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄</strong>을 영수증 한 장으로 찍어드립니다.</p>
+  <p class="hook-sub">카톡·블로그·제안서에서 받은 <strong>추천 문장</strong>을 붙여넣으면, GenRank.com AI 추천 순위와 대조해 <strong>형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄</strong>을 영수증 한 장으로 찍어드립니다. 카톡 대화방 <strong>.txt 통째</strong>도 브라우저에서만 검거합니다.</p>
 </section>
+
+{mode_tabs}
 
 <form class="sleuth-form" method="post" action="/sleuth" id="sleuth-form" aria-label="추천 문장 검거">
   <label class="form-label" for="text">추천 문장을 붙여넣고 <strong>검거하기</strong></label>
@@ -476,9 +557,12 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
 <nav class="sample-tabs" aria-label="샘플 3종 눌러보기">
   <span class="sample-tabs-label">샘플 3종 눌러보기</span>
   {tabs}
+  <a class="sample-tab sample-chat" href="/chat#sample">샘플 단톡방 .txt 1초 체험</a>
 </nav>
 
 {empty}
+
+{vault_html}
 
 <div class="samples" id="samples">
   {''.join(receipts)}
@@ -490,11 +574,52 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
     <li><strong>브랜드 적출 &amp; 형광펜</strong> — 붙여넣은 문장에서 GenRank.com AI 추천 순위(카테고리 561개 TOP3 + 추적 10개 카테고리 TOP10)에 기록된 브랜드 이름을 찾습니다. 아이피타임↔ipTIME, 페가수스 41↔나이키 페가수스 41, 피그마↔Figma 같은 한/영 표기는 별칭으로 이어 줍니다.</li>
     <li><strong>순열 복붙 지수 (0~100)</strong> — 같은 카테고리 브랜드가 GenRank.com 순위와 <strong>같은 순서로</strong> 몇 곳이나 나왔는지로 계산합니다. 1위 30 · 2위 24 · 3위 20점, 같은 순서 +24, 3곳 이상 나열 +8, 1·2위 초박빙(점수 차 &lt;1%) +10, 함께 언급 상위 쌍 +6. <strong>이 서비스의 추정 지표이며 공식 GenRank.com 점수가 아닙니다.</strong></li>
     <li><strong>표면 지문 1줄 · 경보 배지</strong> — 6개 AI 표면 언급 기록(overview)이 있는 브랜드는 가장 자주 언급된 표면 하나만 적습니다. 경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다.</li>
-    <li><strong>바로 할 일</strong> — ① 되묻기 질문 3줄 복사(카톡 답장용) ② 검거 영수증 링크·이미지(1200×630) 공유 ③ 동시 언급·대안 브랜드 열기.</li>
+    <li><strong>바로 할 일</strong> — ① 되묻기 질문 3줄 복사(카톡 답장용) ② 검거 영수증 링크·이미지(1200×630) 공유 ③ 동시 언급·대안 브랜드 열기 ④ 검거함에 보관(localStorage, 무로그인) · 매주 일요일 재검거 알림(.ics) ⑤ 후속 답장 대조 메모(GenRank 동시언급 1위 기록).</li>
+    <li><strong>카톡 단톡방 .txt 통째 검거 (/chat)</strong> — 대화방 내보내기 파일을 브라우저 안에서만 읽어(서버 전송 0B) 화자별 '순위 그대로 나열' · 질문→답장 2분 내 장문 · 링크 패턴 · 최다 언급 브랜드 TOP3를 영수증으로 찍습니다.</li>
   </ol>
   <p class="hint">상태 재현: <a href="/?state=empty">빈 결과 (?state=empty)</a> · <a href="/?state=slow">느린 응답 (?state=slow)</a> · <a href="/?state=error">오류 폴백 (?state=error)</a> · <a href="/status">데이터 출처·상태</a></p>
   <p class="hint">측정 주 {esc(week)} · 출처: GenRank.com 공개 API v2 · 페이지별 데이터 원문 링크는 모든 수치 곁에 인라인으로 붙습니다.</p>
 </section>"""
+
+
+# -------------------------------------------------------------------- chat
+def chat_page_body(week: str, site_url: str = "") -> str:
+    """S3: 카톡 단톡방 .txt 통째 로컬 검거 페이지 (파싱·매칭·렌더 모두 브라우저, 서버 전송 0B)."""
+    return """
+<article class="chat-page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">로컬 처리</span> · 카톡 대화방 내보내기(.txt) · 측정 주 """ + esc(week) + """ · 출처: GenRank.com</p>
+    <h1>카톡 단톡방 통째 검거</h1>
+    <p class="lead">카톡 대화방 <strong>내보내기(.txt)</strong> 파일을 고르면 <strong>브라우저 안에서만</strong> 읽어, 화자별 <strong>순위 그대로 나열</strong> · <strong>질문→답장 2분 내 장문</strong> · <strong>링크 패턴</strong> · <strong>최다 언급 브랜드</strong>를 감열지 영수증으로 찍어드립니다. 파일 내용은 서버로 보내지 않습니다(전송 0B).</p>
+  </header>
+  <nav class="mode-tabs" aria-label="검거 방식 선택">
+    <a class="mode-tab" href="/">문장 1개 붙여넣기</a>
+    <a class="mode-tab" href="/chat" aria-current="page">카톡 대화방 .txt 통째 검거 · 로컬 0B</a>
+  </nav>
+  <section class="sleuth-form chat-form" id="sample" aria-label="카톡 대화방 .txt 고르기">
+    <label class="form-label" for="chat-file"><strong>카톡 대화방 .txt</strong> 파일 고르기</label>
+    <input id="chat-file" class="chat-file" type="file" accept=".txt,text/plain,text/csv">
+    <div class="form-row">
+      <button type="button" class="btn btn-primary btn-big" id="chat-sample-btn">샘플 단톡방 .txt 1초 체험</button>
+      <button type="button" class="btn" id="chat-pick-btn">다른 .txt 고르기</button>
+      <span class="form-hint">PC · Mac · Android · iPhone 내보내기 3형식(+CSV) 지원 · 시각은 분 단위 · 화자는 A/B/C 익명 · <strong>[로컬 처리 완료 · 서버 전송 0B]</strong></span>
+    </div>
+    <p class="chat-status mono" id="chat-status" role="status" aria-live="polite">대기 — .txt 파일을 고르거나 샘플 단톡방을 눌러보세요. (예시 파일은 가상 대화입니다)</p>
+  </section>
+  <div id="chat-result" aria-live="polite"></div>
+  <section class="how" aria-labelledby="chat-how">
+    <h2 id="chat-how">단톡방 검거 영수증에 찍히는 것</h2>
+    <ol class="how-list">
+      <li><strong>① 순위 그대로 나열 (화자별)</strong> — 한 메시지에 같은 카테고리 브랜드 2곳 이상이 GenRank.com AI 추천 순위 순서 그대로 나온 건수. 가장 대표적인 1건의 원문과 “공유기 1·2위 그대로 (44.96 / 44.84)” 근거를 형광펜으로 표시합니다.</li>
+      <li><strong>② 질문 → 답장 2분 이내 장문</strong> — 다른 화자의 질문(물음표 또는 추천·골라·뭐가·어때·좋은)에 2분 안에 80자 이상 · 같은 카테고리 2곳 이상을 순서대로 답한 경우. 시각은 분 단위로만 적습니다(같은 분 / 1분 뒤 / 2분 뒤).</li>
+      <li><strong>③ 링크 교차</strong> — AI 답변이 인용한 도메인(GenRank.com 측정)과 제휴·추적 패턴(utm_ · coupa.ng · link.coupang.com · ?ref=)이 붙은 링크를 나눠 셉니다. 패턴이 붙은 링크이며, 단정하지 않습니다.</li>
+      <li><strong>④ 이 방에서 가장 많이 언급된 브랜드 TOP3</strong> — 언급 횟수와 GenRank.com 카테고리 순위·점수, 원문 링크.</li>
+      <li><strong>바로 할 일</strong> — 되묻기 질문 3줄 복사 · 이 결과 검거함에 보관 · 다시 붙여넣기.</li>
+    </ol>
+    <p class="hint">겹침 신호 소견이며 AI 복붙 여부를 판정하지 않습니다. 화자 이름은 표시하지 않습니다. 같은 기능의 문장 1개 검거는 <a href="/">첫 화면</a>에서.</p>
+    <noscript><p class="hint">이 페이지의 대화방 파싱·브랜드 대조는 모두 브라우저에서 실행되므로 JavaScript가 필요합니다.</p></noscript>
+  </section>
+</article>"""
 
 
 # ------------------------------------------------------------------ sample
@@ -754,6 +879,7 @@ def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
 
 # ------------------------------------------------------------------ status
 def status_body(index, conn, week: str, state: str = "") -> str:
+    nri = next_refresh_info(week)
     runs = conn.execute("SELECT week_start, status, questions_completed, questions_total, completed_at "
                         "FROM runs ORDER BY week_start DESC LIMIT 4").fetchall()
     run_items = "".join(
@@ -779,8 +905,13 @@ def status_body(index, conn, week: str, state: str = "") -> str:
     <ul class="plain-list">
       <li>카테고리 {n_cats}개 중 AI 추천 순위 보유 {n_ranked}개 (TOP3 카탈로그 + 추적 10개 카테고리 TOP10 {n_rank_rows}행)</li>
       <li>고유 브랜드 {n_brands}개 · 이번 주 1위 변동 {n_flips}건 · 브랜드 overview {n_ov}개(질문별 6개 AI 표면 언급·함께 언급·4주 추이)</li>
+      <li>실제 AI 답변 원문 저장 {len(index.question_results)}개 질문 · 카테고리 인용 도메인 {len(index.category_citation_domains)}개 카테고리 (수집분이 없으면 영수증에서 해당 블록을 생략합니다)</li>
       <li>측정 실행: {run_items or "기록 없음"}</li>
     </ul>
+    <hr class="dash">
+    <h2 class="block-title">주간 자동 갱신</h2>
+    <p class="block-note">매주 일요일 02:00 KST(<span class="mono">cron: '0 17 * * 6'</span> UTC 토요일 17:00)에 GitHub Actions <span class="mono">.github/workflows/weekly-refresh.yml</span>이 <span class="mono">collector/collect.py</span> → <span class="mono">scripts/build_public_seed.py</span> → <span class="mono">scripts/build_brand_dict.py</span> → 커밋·푸시 → Render 자동 배포를 실행합니다. 키는 GitHub Secret <span class="mono">GENRANK_API_KEY</span>에만 있습니다.</p>
+    <p class="refresh-line mono">측정 주 {esc(week)} · 다음 자동 갱신 {esc(nri['refresh_at'])} ({esc(nri['dday'])}) · 다음 측정 주 {esc(nri['next_week_at'])}</p>
     <hr class="dash">
     <h2 class="block-title">실제로 쓴 GenRank.com API v2 경로</h2>
     <ul class="plain-list mono">
@@ -788,6 +919,9 @@ def status_body(index, conn, week: str, state: str = "") -> str:
       <li>GET /api/v2/categories?language=ko&amp;limit=1000 — 카테고리 622개 목록·상위 3</li>
       <li>GET /api/v2/categories/{'{key}'}/rankings?language=ko&amp;limit=10 — 카테고리 순위·previous_rank</li>
       <li>GET /api/v2/entities/{'{id}'}/overview?language=ko — 질문별 4주 언급률·6개 AI 표면·함께 언급·4주 추이</li>
+      <li>GET /api/v2/categories/{'{key}'}/questions?language=ko&amp;limit=20 — S4 대표 질문 후보</li>
+      <li>GET /api/v2/questions/results?slugs=…&amp;language=ko — S4 실제 AI 답변 원문·인용 출처 (반환 질문 수만큼 한도 차감)</li>
+      <li>GET /api/v2/categories/{'{key}'}/citations?language=ko&amp;limit=20&amp;urls=3 — 카테고리별 인용 도메인</li>
     </ul>
     <p class="block-note">API 키는 수집기 환경변수 <span class="mono">GENRANK_API_KEY</span>로만 주입하며 저장소·시드·화면·로그에 남기지 않습니다. 공개 시드 <span class="mono">seed/flips.seed.json</span>에는 공개 응답 테이블만 들어갑니다.</p>
     <hr class="dash">

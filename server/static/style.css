@@ -303,6 +303,72 @@ mark.hl {
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ------------------------------------------------------------ v2 additions */
+.mode-tabs { display: flex; flex-wrap: wrap; margin: 14px 0 0; border-bottom: 2px solid var(--ink); }
+.mode-tab {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; font-size: 14.5px;
+  text-decoration: none; color: var(--ink-soft); border: 1px solid var(--rule); border-bottom: 0;
+  background: var(--paper); margin-right: -1px;
+}
+.mode-tab[aria-current="page"] {
+  background: var(--receipt); color: var(--ink); font-weight: 800; border-color: var(--ink);
+  border-bottom: 2px solid var(--receipt); margin-bottom: -2px;
+}
+
+.vault { margin: 14px 0 6px; padding: 10px 12px; border: 1px dashed var(--ink-soft); background: #FFFEF9; }
+.vault-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.vault-title { font-family: var(--serif); font-size: 16px; margin: 0; }
+.vault-meta { font-size: 12.5px; color: var(--ink-soft); margin: 0; }
+.vault-empty { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
+.vault-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.vault-item { padding: 8px 0; border-top: 1px dotted var(--rule); }
+.vault-item:first-child { border-top: 0; }
+.vault-preview { font-size: 14px; font-weight: 600; margin: 0 0 2px; word-break: keep-all; }
+.vault-diff { font-size: 12.5px; color: var(--ink-soft); margin: 0 0 6px; word-break: keep-all; }
+.vault-diff .up { color: var(--green); font-weight: 700; }
+.vault-diff .down { color: var(--red); font-weight: 700; }
+.vault-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn-sm { min-height: 44px; padding: 0 10px; font-size: 13px; }
+.btn[aria-pressed="true"] { background: var(--ink); color: var(--receipt); }
+.btn[aria-pressed="true"]:hover { background: var(--red); border-color: var(--red); }
+
+.flag-shelf { color: var(--red); margin-left: 4px; }
+.flag-trend { color: var(--muted); margin-left: 4px; }
+
+.ai-excerpt .ai-src-line { font-size: 14px; margin: 0 0 6px; word-break: keep-all; }
+.ai-quote {
+  margin: 0 0 6px; padding: 8px 12px; border-left: 4px solid var(--hl); background: #FFFEF9;
+  font-family: var(--serif); font-size: 15.5px; line-height: 1.6; word-break: keep-all;
+}
+.ai-domains { font-size: 13.5px; margin: 0 0 4px; }
+
+.keep, .memo { margin-top: 12px; padding-top: 8px; border-top: 1px dotted var(--rule); }
+.memo-text { font-size: 14px; word-break: keep-all; margin: 0 0 8px; }
+.memo-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.memo-state { font-size: 12.5px; color: var(--ink-soft); margin: 6px 0 0; }
+
+.chat-form { margin-top: 12px; }
+.chat-file {
+  display: block; width: 100%; min-height: 44px; padding: 9px 10px; border: 1px dashed var(--ink-soft);
+  background: #fff; font: inherit; font-size: 14px; margin-bottom: 8px; color: var(--ink);
+}
+.chat-status { font-size: 12.5px; color: var(--ink-soft); margin: 10px 0 0; word-break: keep-all; }
+.chat-h2 { font-family: var(--serif); font-size: 18px; margin: 0 0 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.chat-count { font-family: var(--mono); font-size: 20px; font-weight: 700; color: var(--red); }
+.chat-evidence { margin: 2px 0 8px; font-size: 13.5px; color: var(--ink-soft); word-break: keep-all; }
+.chat-quote-line {
+  padding: 6px 8px; background: #FFFEF9; border-left: 3px solid var(--hl); font-size: 14px;
+  word-break: keep-all; margin: 0 0 6px;
+}
+.chat-list { list-style: none; margin: 0 0 8px; padding: 0; font-size: 14px; }
+.chat-list li { padding: 6px 0; border-bottom: 1px dotted var(--rule-soft); word-break: keep-all; }
+.chat-list li:last-child { border-bottom: 0; }
+.chat-tag { display: inline-block; font-size: 12px; border: 1px solid currentColor; padding: 0 5px; margin-right: 4px; }
+.chat-tag-cite { color: var(--green); }
+.chat-tag-track { color: var(--red); }
+.chat-tag-other { color: var(--muted); }
+.chat-metrics { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; margin: 0 0 6px; }
+
 /* ------------------------------------------------------------- mobile 390px */
 @media (max-width: 640px) {
   html { font-size: 16px; }
@@ -338,6 +404,12 @@ mark.hl {
   .sheet { padding: 12px 12px; }
   .pager a { flex: 1 1 auto; justify-content: center; }
   .colophon-inner { padding: 14px 14px 24px; }
+  .mode-tabs { margin-top: 10px; }
+  .mode-tab { flex: 1 1 100%; justify-content: center; font-size: 13.5px; padding: 0 8px; margin-right: 0; }
+  .mode-tab + .mode-tab { border-top: 1px solid var(--rule); }
+  .mode-tab[aria-current="page"] { margin-bottom: -2px; }
+  .vault { padding: 8px 10px; }
+  .vault-btns .btn, .memo-btns .btn { flex: 1 1 auto; }
 }
 
 /* touch targets: 모든 누를 수 있는 컨트롤은 최소 44px */

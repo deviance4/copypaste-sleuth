@@ -1,0 +1,77 @@
+name: weekly-refresh
+
+# 매주 일요일 02:00 KST (토요일 17:00 UTC) — GenRank 주간 측정은 일요일 00:00 시작 ~ 01:30 KST 완료.
+# collector/collect.py → scripts/build_public_seed.py → scripts/build_brand_dict.py → 변경 시 커밋·푸시
+# → Render Auto-Deploy (main). Secret: GENRANK_API_KEY (저장소·로그·시드에 평문 기록 없음).
+on:
+  schedule:
+    - cron: '0 17 * * 6'
+  workflow_dispatch:
+    inputs:
+      only_questions:
+        description: 'S4만 수집 (question_results + category citations)'
+        type: boolean
+        default: false
+      force:
+        description: '새 측정 주가 아니어도 강제 실행'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weekly-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # 웹 서버·수집기는 표준 라이브러리만 사용합니다 (테스트의 OG PNG만 Pillow).
+      - name: Run tests (stdlib only, no network)
+        run: python3 -m unittest discover -s tests
+
+      - name: Run collector (GenRank.com API v2)
+        env:
+          GENRANK_API_KEY: ${{ secrets.GENRANK_API_KEY }}
+        run: |
+          EXTRA="--with-s4"
+          if [ "${{ github.event.inputs.only_questions }}" = "true" ]; then
+            EXTRA="--only-questions"
+          fi
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            EXTRA="$EXTRA --force"
+          fi
+          python3 collector/collect.py --db data/flips.db $EXTRA
+
+      - name: Rebuild public seed (leak-scanned, public tables only)
+        run: python3 scripts/build_public_seed.py --db data/flips.db --out seed/flips.seed.json
+
+      - name: Rebuild brand dictionary (for /chat local matching)
+        run: python3 scripts/build_brand_dict.py
+
+      - name: Commit and push when the seed changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add seed/flips.seed.json server/static/brand_dict.json
+          if git diff --cached --quiet; then
+            echo "no seed changes — nothing to commit"
+            exit 0
+          fi
+          WEEK=$(python3 -c "import json;print(json.load(open('seed/flips.seed.json'))['weeks'][-1])")
+          git commit -m "주간 자동 갱신: GenRank 측정 주 ${WEEK} (weekly-refresh.yml)"
+          git push origin main

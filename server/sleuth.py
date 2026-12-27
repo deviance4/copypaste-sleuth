@@ -23,6 +23,7 @@ import json
 import re
 import sqlite3
 import zlib
+from datetime import date, timedelta
 from typing import Any
 
 # ------------------------------------------------------------------ constants
@@ -247,12 +248,14 @@ class Index:
                 b["records"].append({
                     "category_key": k, "category_name": cat["name"], "rank": entry["rank"],
                     "score": entry["score"], "slug": entry["slug"] or b["slug"], "id": entry["id"],
+                    "previous_rank": entry.get("previous_rank"),
                 })
         for b in self.brands.values():
             b["records"].sort(key=lambda r: (r["rank"], -r["score"], r["category_key"]))
             b["top_rank"] = b["records"][0]["rank"]
         # 6개 브랜드 overview (질문별 4주 언급률 + 6개 AI 표면 언급 + 함께 언급 + 4주 추이)
         self.overviews: dict[str, dict[str, Any]] = {}
+        self.overview_sources: dict[str, list[dict]] = {}
         for r in conn.execute("SELECT entity_id, slug, name, week_start, payload FROM entity_overviews").fetchall():
             try:
                 payload = json.loads(r["payload"])
@@ -275,6 +278,7 @@ class Index:
                     {"week_start": p.get("week_start"), "rank": p.get("rank")}
                     for p in (t.get("points") or [])]})
             ent = payload.get("entity") or {}
+            self.overview_sources[r["name"]] = payload.get("sources") or []
             self.overviews[r["name"]] = {
                 "entity_id": r["entity_id"], "slug": r["slug"] or "", "name": r["name"],
                 "week_start": r["week_start"], "description": ent.get("description"),
@@ -283,6 +287,37 @@ class Index:
                 "categories": payload.get("categories") or [],
                 "score_summary": ent.get("score_summary") or {},
             }
+        # S4: 질문별 실제 AI 답변 원문 + 인용 출처 (question_results) · 카테고리 인용 도메인
+        self.question_results: dict[str, list[dict[str, Any]]] = {}
+        try:
+            qrows = conn.execute(
+                "SELECT slug, question_text, week_start, model_id, model_name, response_text, "
+                "entities_json, citations_json FROM question_results ORDER BY slug, model_id").fetchall()
+        except sqlite3.OperationalError:
+            qrows = []
+        for r in qrows:
+            try:
+                ents = json.loads(r["entities_json"] or "[]")
+            except ValueError:
+                ents = []
+            try:
+                cites = json.loads(r["citations_json"] or "[]")
+            except ValueError:
+                cites = []
+            self.question_results.setdefault(r["slug"], []).append({
+                "slug": r["slug"], "question_text": r["question_text"] or "", "week_start": r["week_start"],
+                "model_id": r["model_id"] or "", "model_name": r["model_name"] or r["model_id"] or "",
+                "response_text": r["response_text"] or "",
+                "entities": [e.get("name") for e in ents if isinstance(e, dict) and e.get("name")],
+                "citations": [c for c in cites if isinstance(c, dict)],
+            })
+        self.category_citation_domains: dict[str, list[str]] = {}
+        try:
+            for r in conn.execute("SELECT category_key, domain FROM category_citations "
+                                  "ORDER BY category_key, responses DESC, domain").fetchall():
+                self.category_citation_domains.setdefault(r["category_key"], []).append(r["domain"])
+        except sqlite3.OperationalError:
+            pass
         # 매칭용 변형 목록 (긴 변형부터)
         self.variant_list: list[tuple[str, str]] = []
         for name in self.brands:
@@ -700,6 +735,7 @@ def analyze(index: Index, text: str) -> dict[str, Any]:
             "top_rank": primary["rank"] if primary else None,
             "primary": primary,
             "records": recs,
+            "movement": movement(index, brand, primary, index.week) if primary else None,
             "overview": ({"slug": ov["slug"], "top_question": ov["top_question"],
                           "co_mentions": ov["co_mentions"], "week_start": ov["week_start"]}
                          if ov else None),
@@ -721,7 +757,185 @@ def analyze(index: Index, text: str) -> dict[str, Any]:
         "matched_count": len(brand_names),
     }
     result["follow_ups"] = _follow_ups(result, index)
+    result["ai_excerpt"] = pick_ai_excerpt(index, result, index.week)
+    memo = None
+    for b in brand_names:
+        memo = co_mention_memo(index, b, index.week)
+        if memo:
+            break
+    result["co_memo"] = memo
     return result
+
+
+def vault_payload(res: dict[str, Any]) -> dict[str, Any]:
+    """Data saved to localStorage '내 검거함' by [검거함에 보관] (text only, never sent to the server)."""
+    items = []
+    for b in res.get("brands") or []:
+        p = b.get("primary")
+        if not p or p.get("rank") is None:
+            continue
+        items.append({"name": b["name"], "cat_key": p["category_key"], "cat_name": p["category_name"],
+                      "rank": p["rank"], "score": round(float(p["score"]), 2)})
+    text = " ".join((res.get("text") or "").split())
+    return {"token": res.get("id") or "", "preview": text[:40], "saved_week": res.get("week") or "",
+            "items": items[:6], "url": f"/r/{res.get('id') or ''}"}
+
+
+# ------------------------------------------------- S2/S4 read helpers
+EXCERPT_MAX = 120
+EXCERPT_HINTS = ("추천", "가성비", "쿠션", "무게", "지원", "배터리", "가격", "원", "g", "mm")
+
+
+def _prev_week(week: str) -> str:
+    try:
+        return (date.fromisoformat(week) - timedelta(days=7)).isoformat()
+    except ValueError:
+        return ""
+
+
+def movement(index: Index, brand: str, record: dict[str, Any], week: str) -> dict[str, Any] | None:
+    """추천 유통기한 배지 — previous_rank · flips · 4주 trend, 실제 데이터가 있을 때만.
+
+    Badge kinds (all fact statements, no verdict):
+      flip  : 이번 주 1위 교체 — 지난 측정 주 {prev} → {brand}
+      shift : 추천 유통기한 — 지난 측정 주(YYYY-MM-DD) {prev}위 → 이번 주 {rank}위 ▲n/▼n
+      trend : 최근 4주 8→5→3→1
+    """
+    if not record:
+        return None
+    out: dict[str, Any] = {}
+    cat_key = record.get("category_key")
+    flip = index.flips.get(cat_key) if cat_key else None
+    if flip and flip.get("new_leader_name") == brand:
+        out["flip"] = f"이번 주 1위 교체 — 지난 측정 주 {flip.get('prev_leader_name') or '신규'} → {brand}"
+    else:
+        prev = record.get("previous_rank")
+        rank = record.get("rank")
+        if prev is not None and rank is not None and prev != rank:
+            delta = int(prev) - int(rank)
+            arrow = f"▲{delta}" if delta > 0 else f"▼{-delta}"
+            out["shift"] = (f"추천 유통기한 — 지난 측정 주({_prev_week(week)}) {prev}위 → "
+                            f"이번 주 {rank}위 {arrow}")
+    ov = index.overviews.get(brand)
+    if ov and cat_key:
+        for t in ov["trend"]:
+            if t.get("category_key") == cat_key:
+                ranks = [p["rank"] for p in (t.get("points") or []) if p.get("rank") is not None]
+                if len(ranks) >= 2:
+                    out["trend"] = "최근 4주 " + "→".join(str(r) for r in ranks)
+                break
+    return out or None
+
+
+def co_mention_memo(index: Index, brand: str, week: str) -> dict[str, Any] | None:
+    """후속 답장 대조 메모(동시언급 확인) — overview co_mentions 1위, 관찰 사실만."""
+    ov = index.overviews.get(brand)
+    if not ov or not ov.get("co_mentions"):
+        return None
+    top = ov["co_mentions"][0]
+    if not top.get("name"):
+        return None
+    n = top.get("answers")
+    return {"brand": brand, "co": top["name"], "co_slug": top.get("slug") or "",
+            "answers": n, "week": ov.get("week_start") or week}
+
+
+def _split_sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?。])\s+|\n+", text or "")
+    clean = []
+    for p in parts:
+        s = re.sub(r"^[\s\-*•·>#]+|[\s]+$", "", p or "")
+        s = s.replace("**", "").strip()
+        if s:
+            clean.append(s)
+    return clean
+
+
+def _clip_sentence(s: str, limit: int = EXCERPT_MAX) -> str:
+    s = " ".join((s or "").split())
+    if len(s) <= limit:
+        return s
+    return s[:limit - 1].rstrip() + "…"
+
+
+def _has_hint(s: str) -> bool:
+    return bool(re.search(r"\d", s)) or any(h in s for h in EXCERPT_HINTS)
+
+
+def _citation_domains(citations: list[dict[str, Any]], limit: int = 2) -> list[str]:
+    out: list[str] = []
+    for c in citations or []:
+        d = (c.get("domain") or "").strip().lower()
+        if not d and c.get("url"):
+            m = re.match(r"https?://([^/]+)", str(c.get("url")))
+            d = m.group(1).lower() if m else ""
+        if d.startswith("www."):
+            d = d[4:]
+        if d and d not in out:
+            out.append(d)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def pick_ai_excerpt(index: Index, res: dict[str, Any], week: str) -> dict[str, Any] | None:
+    """S4: 실제 AI 답변 원문 1문장 발췌 + 인용 도메인 — 표면 1개만, 없으면 None(블록 생략).
+
+    Deterministic selection (no hard-coding):
+      1. question candidates = question_results that (a) share keywords with the pasted text or
+         (b) name a matched brand in their answer entities.
+      2. surface = the ONE response whose response_text mentions the matched brands most often
+         (tie → the order of SURFACES).
+      3. sentence = first sentence that names a matched brand and has a number/spec hint
+         (fallback: first sentence naming a brand), clipped to 120 chars.
+    """
+    if not index.question_results:
+        return None
+    matched = [b for b in (res.get("brand_names") or []) if b]
+    if not matched:
+        return None
+    text = res.get("text") or ""
+    low = text.lower()
+    mset = set(matched)
+    order = {sid: i for i, (sid, _) in enumerate(SURFACES)}
+    best: tuple | None = None
+    for slug, rows in index.question_results.items():
+        if not rows:
+            continue
+        q_text = rows[0].get("question_text") or ""
+        overlap = [k for k in sorted(_question_keywords(q_text)) if k in low]
+        ent_hits = sorted({e for r in rows for e in r["entities"] if e in mset})
+        if not overlap and not ent_hits:
+            continue
+        q_score = len(overlap) * 2 + len(ent_hits)
+        for r in rows:
+            hits = index.match(r["response_text"])
+            mentions = sum(1 for m in hits if m["brand"] in mset)
+            if mentions == 0:
+                continue
+            sents = _split_sentences(r["response_text"])
+            chosen = None
+            for s in sents:
+                if any(b in s for b in matched) and _has_hint(s):
+                    chosen = s
+                    break
+            if chosen is None:
+                for s in sents:
+                    if any(b in s for b in matched):
+                        chosen = s
+                        break
+            if chosen is None:
+                continue
+            key = (-q_score, -mentions, order.get(r["model_id"], 99), slug)
+            if best is None or key < best[0]:
+                best = (key, {
+                    "slug": slug, "question_text": q_text, "model_name": r["model_name"],
+                    "model_id": r["model_id"], "excerpt": _clip_sentence(chosen),
+                    "domains": _citation_domains(r["citations"]), "mentions": mentions,
+                    "week": r.get("week_start") or week, "overlap": overlap[:3],
+                    "entity_hits": ent_hits[:3],
+                })
+    return best[1] if best else None
 
 
 # ------------------------------------------------------------------- samples

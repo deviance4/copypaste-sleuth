@@ -113,6 +113,31 @@ CREATE TABLE IF NOT EXISTS category_history (
   PRIMARY KEY (category_key, week_start)
 );
 
+-- S4: raw answers per question surface (GET /api/v2/questions/results)
+CREATE TABLE IF NOT EXISTS question_results (
+  slug          TEXT NOT NULL,
+  question_text TEXT,
+  week_start    TEXT NOT NULL,
+  model_id      TEXT NOT NULL,
+  model_name    TEXT,
+  response_text TEXT,
+  entities_json TEXT,              -- [{"id","slug","name","rank"}] named in that answer
+  citations_json TEXT,             -- [{"url","domain","title","type"}]
+  PRIMARY KEY (slug, model_id, week_start)
+);
+
+-- S3/S4: domains AI answers cited per category and week (GET /api/v2/categories/{key}/citations)
+CREATE TABLE IF NOT EXISTS category_citations (
+  category_key TEXT NOT NULL,
+  week_start   TEXT NOT NULL,
+  domain       TEXT NOT NULL,
+  type         TEXT,
+  responses    INTEGER,
+  questions    INTEGER,
+  urls_json    TEXT,               -- most cited pages [{"url","title","responses"}]
+  PRIMARY KEY (category_key, domain, week_start)
+);
+
 -- ETag cache (If-None-Match → 304) and last body for every API URL
 CREATE TABLE IF NOT EXISTS http_cache (
   url        TEXT PRIMARY KEY,
@@ -142,3 +167,5 @@ CREATE TABLE IF NOT EXISTS api_calls (
 CREATE INDEX IF NOT EXISTS idx_rankings_cat_week ON rankings (category_key, week_start, rank);
 CREATE INDEX IF NOT EXISTS idx_flips_week ON flips (week_start);
 CREATE INDEX IF NOT EXISTS idx_api_calls_ts ON api_calls (ts);
+CREATE INDEX IF NOT EXISTS idx_question_results_slug ON question_results (slug, week_start);
+CREATE INDEX IF NOT EXISTS idx_category_citations_cat ON category_citations (category_key, week_start);

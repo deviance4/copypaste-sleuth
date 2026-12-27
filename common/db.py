@@ -14,7 +14,7 @@ SEED_PATH = ROOT / "seed" / "flips.seed.json"
 # Tables that hold only public GenRank.com responses.
 # The collector's private working tables (API call log, ETag body cache) are never seeded.
 PUBLIC_TABLES = ("runs", "categories", "tracked_categories", "category_snapshots", "rankings",
-                 "flips", "entity_overviews", "category_history")
+                 "flips", "entity_overviews", "category_history", "question_results", "category_citations")
 PUBLIC_META_KEYS = ("latest_completed_week",)
 
 

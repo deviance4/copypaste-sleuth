@@ -15,6 +15,8 @@ Routes
   GET  /brand/{slug}        브랜드 기록
   GET  /question/{slug}     질문: 4주 언급률
   GET  /status              데이터 출처·상태 (시드 현황, API 경로, 상태 재현 링크)
+  GET  /chat                카톡 단톡방 .txt 통째 로컬 검거 (브라우저에서만 파싱 · 서버 전송 0B)
+  GET  /watch/{id}.ics      매주 일요일 09:00 KST 재검거 알림 일정 (RFC 5545, VALARM)
   GET  /og/…png             Open Graph 카드 (1200×630 PNG, 페이지별로 다름)
   GET  /?state=empty|slow|error   빈 결과 · 지연(>400ms) · 오류 폴백 상태 재현
   GET  /robots.txt, /sitemap.xml, /healthz
@@ -36,10 +38,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from common import db as dbm  # noqa: E402
 from common.weekcode import genrank_category_url, genrank_entity_url, genrank_home, week_code  # noqa: E402
-from server import og, render, sleuth  # noqa: E402
+from server import ics as ics_mod, og, render, sleuth  # noqa: E402
 
 STATIC_DIR = PROJECT_ROOT / "server" / "static"
 MIME = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+        ".json": "application/json; charset=utf-8", ".ics": "text/calendar; charset=utf-8",
         ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8"}
 STATES = ("empty", "slow", "error")
 SLOW_DELAY_SEC = 0.45   # >400ms 지연 안내를 실제로 재현하기 위한 지연
@@ -175,6 +178,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._question(index, site, path[len("/question/"):].strip("/"), state, head_only)
             if path == "/status":
                 return self._status(index, conn, site, state, head_only)
+            if path in ("/chat", "/chat/"):
+                return self._chat(index, site, state, head_only)
+            if path.startswith("/watch/") and path.endswith(".ics"):
+                return self._watch_ics(index, site, path[len("/watch/"):-len(".ics")], head_only)
             return self._not_found("주소가 바뀌었거나 없는 영수증입니다. 첫 화면에서 문장을 붙여넣거나 샘플로 열어보세요.",
                                    week=index.week, head_only=head_only)
         except Exception:
@@ -324,6 +331,30 @@ class Handler(BaseHTTPRequestHandler):
                                  body=body, active="status", week=index.week, state=state)
         self._html(200, html, head_only=head_only)
 
+    def _chat(self, index, site: str, state: str, head_only: bool) -> None:
+        """S3: 카톡 단톡방 .txt 통째 로컬 검거 페이지 (파일은 브라우저에서만 읽는다 — 서버 전송 0B)."""
+        week = index.week
+        body = render.chat_page_body(week, site)
+        title = "카톡 단톡방 통째 검거 — 브라우저에서만 처리 · 복붙 감별소"
+        desc = ("카톡 대화방 내보내기(.txt)를 브라우저 안에서만 읽어 화자별 순위 그대로 나열·질문→답장 2분 내 장문·"
+                f"링크 패턴·최다 언급 브랜드를 GenRank.com AI 추천 순위와 대조한 검거 영수증으로 찍습니다. 서버 전송 0B. 출처: GenRank.com · 측정 주 {week}.")
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, "/og/chat.png", "/chat")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, active="chat", week=week, state=state)
+        self._html(200, html, head_only=head_only, cache="public, max-age=60")
+
+    def _watch_ics(self, index, site: str, token: str, head_only: bool) -> None:
+        """GET /watch/{id}.ics — 매주 일요일 09:00 KST 반복 일정 + VALARM (RFC 5545)."""
+        token = token.strip("/")
+        text = sleuth.decode_receipt_id(token)
+        if text is None:
+            return self._send(404, b"not found", "text/plain; charset=utf-8", cache="no-store",
+                              head_only=head_only)
+        body = ics_mod.build_watch_ics(token, site, index.week)
+        self._send(200, body.encode("utf-8"), "text/calendar; charset=utf-8",
+                   cache="public, max-age=300", head_only=head_only,
+                   extra_headers={"Content-Disposition": 'inline; filename="copypaste-sleuth-weekly.ics"'})
+
     # ---------------------------------------------------------- POST /sleuth
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
@@ -370,6 +401,11 @@ class Handler(BaseHTTPRequestHandler):
                                       "친구가 카톡으로 보낸 그 추천, AI 복붙임?",
                                       "추천 문장을 붙여넣으면 형광펜·검거 도장·되묻기 질문 3줄 영수증",
                                       None, None, "red", footer)
+            elif stem == "chat":
+                card = og.render_card(f"측정 주 {week} · 로컬 처리 · 서버 전송 0B",
+                                      "카톡 단톡방 통째 검거",
+                                      "대화방 .txt를 브라우저에서만 읽어 순위 그대로 나열·질문→답장 2분 내 장문·링크 패턴을 영수증으로",
+                                      None, None, "green", footer)
             elif stem == "status":
                 card = og.render_card(f"측정 주 {week} · 데이터 출처", "복붙 감별소 데이터 출처·상태",
                                       "GenRank.com 공개 API v2 · 561개 카테고리 TOP3 · 추적 10곳 TOP10 · 6개 브랜드 표면 언급",
@@ -451,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
     # -------------------------------------------------------------- sitemap
     def _sitemap(self, index, site: str, head_only: bool) -> None:
         base = site.rstrip("/")
-        urls = [f"{base}/", f"{base}/status"]
+        urls = [f"{base}/", f"{base}/chat", f"{base}/status"]
         for s in sleuth.SAMPLES:
             urls.append(f"{base}/sample/{s['n']}")
             urls.append(f"{base}/r/{sleuth.encode_receipt_id(s['text'])}")
