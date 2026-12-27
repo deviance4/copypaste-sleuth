@@ -1,4 +1,9 @@
-"""Open Graph cards (1200×630 PNG) drawn with Pillow — editorial radio look."""
+"""복붙 감별소 — Open Graph 카드 (1200×630 PNG, Pillow로 그림).
+
+감열지 영수증 톤: 종이 바탕 · 점선 구분선 · 빨간 검거 도장 · 고정폭 출처 줄.
+페이지 종류마다 og.render_card(...)를 다른 인자로 호출해 서로 다른 이미지를 만든다
+(홈 · 샘플 · 영수증 · 카테고리 · 브랜드 · 질문 · 상태).
+"""
 from __future__ import annotations
 
 import io
@@ -8,14 +13,17 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-PAPER = (244, 239, 230)
-INK = (28, 25, 23)
-INK_SOFT = (74, 67, 59)
-RULE = (207, 197, 180)
-ACCENT = (180, 71, 42)
+PAPER = (251, 248, 241)
+INK = (22, 21, 19)
+INK_SOFT = (88, 81, 72)
+RULE = (210, 200, 184)
+RED = (194, 43, 43)
+AMBER = (176, 110, 20)
+GREEN = (34, 110, 72)
+GRAY = (96, 92, 86)
 
-# Noto CJK KR fonts: set WFR_FONT_DIR, drop files in assets/fonts (fetched at build time by
-# scripts/fetch_fonts.py), or use any folder under /usr/share/fonts (Debian/Ubuntu) or /Library/Fonts (macOS).
+STAMP_COLORS = {"red": RED, "amber": AMBER, "green": GREEN, "gray": GRAY}
+
 _ROOT = Path(__file__).resolve().parent.parent
 _FONT_ROOTS = (os.environ.get("WFR_FONT_DIR") or "", str(_ROOT / "assets" / "fonts"),
                "/usr/share/fonts/opentype/noto", "/usr/share/fonts/truetype/noto", "/usr/share/fonts/noto-cjk",
@@ -50,13 +58,12 @@ MONO = _find_font("NotoSansMonoCJKkr-Regular.ttf", "NotoSansMonoCJKkr-Regular.ot
 W, H = 1200, 630
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=128)
 def _font(path: str, size: int):
     try:
         font = ImageFont.truetype(path, size)
     except OSError:
         return ImageFont.load_default()
-    # Variable fonts (NotoSansKR-VF.ttf / NotoSerifKR-VF.ttf) default to Thin (100); ask for Regular.
     try:
         values = []
         for ax in font.get_variation_axes() or []:
@@ -64,7 +71,7 @@ def _font(path: str, size: int):
             name = raw_name.decode("utf-8", "ignore") if isinstance(raw_name, bytes) else str(raw_name)
             lo, hi = ax.get("minimum", 0), ax.get("maximum", 1000)
             if "weight" in name.lower() or "wght" in name.lower():
-                values.append(min(max(400, lo), hi))
+                values.append(min(max(500, lo), hi))
             else:
                 values.append(ax.get("default", lo))
         if values:
@@ -90,57 +97,103 @@ def _wrap(draw, text: str, font, max_width: int) -> list[str]:
     return lines
 
 
-def _fit_title(draw, text: str, max_width: int, max_lines: int = 3, start: int = 76, minimum: int = 40):
-    for size in range(start, minimum - 1, -4):
-        font = _font(SERIF, size)
+def _fit(draw, text: str, font_path: str, max_width: int, max_lines: int, start: int, minimum: int):
+    for size in range(start, minimum - 1, -3):
+        font = _font(font_path, size)
         lines = _wrap(draw, text, font, max_width)
         if len(lines) <= max_lines:
             return font, lines, size
-    font = _font(SERIF, minimum)
+    font = _font(font_path, minimum)
     return font, _wrap(draw, text, font, max_width)[:max_lines], minimum
 
 
-@lru_cache(maxsize=128)
-def render_card(kicker: str, title: str, sub: str, week_label: str, footer: str = "출처: GenRank.com") -> bytes:
+def _dashed(draw, y: int, x0: int = 60, x1: int = W - 60, dash: int = 14, gap: int = 10, width: int = 2):
+    x = x0
+    while x < x1:
+        draw.line([(x, y), (min(x + dash, x1), y)], fill=RULE, width=width)
+        x += dash + gap
+
+
+def _stamp_layer(label: str, score: int | None, color: tuple[int, int, int]) -> Image.Image:
+    w, h = 330, 170
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rectangle([4, 4, w - 5, h - 5], outline=color + (255,), width=6)
+    d.rectangle([14, 14, w - 15, h - 15], outline=color + (255,), width=2)
+    f_label = _font(SANS, 38)
+    lw = d.textlength(label, font=f_label)
+    d.text(((w - lw) / 2, 24), label, font=f_label, fill=color + (255,))
+    if score is not None:
+        f_score = _font(MONO, 64)
+        stxt = f"{score}%"
+        sw = d.textlength(stxt, font=f_score)
+        d.text(((w - sw) / 2, 74), stxt, font=f_score, fill=color + (255,))
+    return layer.rotate(6, expand=True, resample=Image.BICUBIC)
+
+
+@lru_cache(maxsize=256)
+def render_card(kicker: str, title: str, sub: str = "", stamp_label: str | None = None,
+                stamp_score: int | None = None, stamp_color: str = "red",
+                footer: str = "출처: GenRank.com · 측정 주 2026-12-27") -> bytes:
     img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img)
-    pad = 64
+    pad = 60
 
-    # masthead: nameplate + week on the right
-    d.rectangle([0, 0, W, 14], fill=INK)
-    d.text((pad, 44), "WEEKLY FLIP RADIO", font=_font(MONO, 24), fill=INK)
-    wk = week_label or ""
-    wlen = d.textlength(wk, font=_font(MONO, 22))
-    d.text((W - pad - wlen, 46), wk, font=_font(MONO, 22), fill=INK_SOFT)
-    d.line([pad, 92, W - pad, 92], fill=INK, width=2)
-    d.line([pad, 98, W - pad, 98], fill=RULE, width=1)
+    # 감열지 머리
+    d.rectangle([0, 0, W, 12], fill=INK)
+    d.text((pad, 36), "복붙 감별소", font=_font(MONO, 28), fill=INK)
+    right = "검거 영수증"
+    rw = d.textlength(right, font=_font(MONO, 24))
+    d.text((W - pad - rw, 40), right, font=_font(MONO, 24), fill=INK_SOFT)
+    _dashed(d, 84, pad, W - pad)
 
-    # kicker (terracotta)
-    d.text((pad, 126), kicker[:60], font=_font(MONO, 24), fill=ACCENT)
+    has_stamp = bool(stamp_label)
+    text_w = W - pad * 2 - (390 if has_stamp else 0)
 
-    # title
-    font, lines, size = _fit_title(d, title, W - pad * 2)
-    y = 176
+    # kicker
+    d.text((pad, 106), kicker[:70], font=_font(MONO, 24), fill=RED if stamp_color == "red" else INK_SOFT)
+
+    # 제목
+    font, lines, size = _fit(d, title, SERIF, text_w, 3, 66, 36)
+    y = 152
     for ln in lines:
         d.text((pad, y), ln, font=font, fill=INK)
-        y += int(size * 1.28)
+        y += int(size * 1.24)
 
-    # sub line
+    # 부제
     if sub:
-        sf = _font(SANS, 26)
+        sf = _font(SANS, 25)
         sub_lines = _wrap(d, sub, sf, W - pad * 2)[:2]
-        y = max(y + 14, 448)
+        y = max(y + 10, H - 190)
         for ln in sub_lines:
-            if y > 540:
+            if y > H - 110:
                 break
             d.text((pad, y), ln, font=sf, fill=INK_SOFT)
-            y += 36
+            y += 34
 
-    # footer band
-    d.line([pad, H - 96, W - pad, H - 96], fill=RULE, width=2)
-    d.rectangle([pad, H - 66, pad + 10, H - 30], fill=ACCENT)
-    d.text((pad + 24, H - 68), footer, font=_font(MONO, 26), fill=INK)
+    # 도장
+    if has_stamp:
+        color = STAMP_COLORS.get(stamp_color, RED)
+        layer = _stamp_layer(stamp_label, stamp_score, color)
+        img.paste(layer, (W - pad - layer.width + 10, 104), layer)
+
+    # 바코드 + 출처
+    _dashed(d, H - 88, pad, W - pad)
+    d.text((pad, H - 68), footer[:60], font=_font(MONO, 24), fill=INK)
+    seed = f"{stamp_label or ''}{title}"
+    x = W - pad - 200
+    i = 0
+    while x < W - pad:
+        b = (ord(seed[i % len(seed)]) * (i + 7)) % 4
+        wbar = 1 + b % 3
+        d.rectangle([x, H - 68, x + wbar, H - 36], fill=INK)
+        x += wbar + 2 + (b % 2)
+        i += 1
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
+
+
+def receipt_stamp_color(kind: str) -> str:
+    return {"suspect": "red", "partial": "amber", "natural": "green", "none": "gray"}.get(kind, "red")

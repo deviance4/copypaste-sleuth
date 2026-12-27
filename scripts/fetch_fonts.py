@@ -44,7 +44,7 @@ def fetch(name: str, urls: list[str]) -> bool:
     for url in urls:
         try:
             print(f"[fonts] downloading {name} ← {url}")
-            req = urllib.request.Request(url, headers={"User-Agent": "weekly-flip-radio-build/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "copypaste-sleuth-build/1.0"})
             with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                 data = r.read()
             if len(data) < MIN_BYTES:

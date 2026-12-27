@@ -26,7 +26,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 BASE_URL = "https://www.genrank.com/api/v2"
-USER_AGENT = "WeeklyFlipRadioCollector/0.1 (GenRank API v2 reader)"
+USER_AGENT = "CopyPasteSleuthCollector/1.0 (GenRank API v2 reader)"
 
 
 class ApiError(RuntimeError):

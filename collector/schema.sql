@@ -1,4 +1,4 @@
--- Weekly Flip Radio — SQLite schema (data/flips.db)
+-- 복붙 감별소 — SQLite schema (data/flips.db)
 -- All timestamps are stored as ISO-8601 UTC strings unless prefixed with "week_".
 -- GenRank.com weeks start Sunday 00:00 KST and are stored as YYYY-MM-DD (week_start).
 
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS categories (
   updated_at   TEXT
 );
 
--- Categories the radio follows every week (config seed + auto-tracked on flip)
+-- Categories tracked with a TOP10 ranking snapshot (the tracked 10 categories)
 CREATE TABLE IF NOT EXISTS tracked_categories (
   key       TEXT PRIMARY KEY,
   name_ko   TEXT,
@@ -111,19 +111,6 @@ CREATE TABLE IF NOT EXISTS category_history (
   fetched_at   TEXT,
   payload      TEXT NOT NULL,
   PRIMARY KEY (category_key, week_start)
-);
-
--- Final episode script (rendered by the SSR server)
--- duration_sec is the nominal 60 s at generation time, replaced by the measured TTS length
--- (e.g. 55.87) once scripts/apply_audio.py has re-timed the captions to the audio track.
-CREATE TABLE IF NOT EXISTS episodes (
-  week_start   TEXT PRIMARY KEY,
-  title        TEXT NOT NULL,
-  duration_sec REAL NOT NULL,
-  char_count   INTEGER,
-  script_json  TEXT NOT NULL,
-  audio_path   TEXT,                   -- optional, e.g. data/audio/2026-12-27.mp3
-  generated_at TEXT NOT NULL
 );
 
 -- ETag cache (If-None-Match → 304) and last body for every API URL

@@ -3,9 +3,9 @@
 
   python3 scripts/build_public_seed.py [--db data/flips.db] [--out seed/flips.seed.json]
 
-Only the public GenRank.com API v2 responses and the generated episode are copied:
+Only the public GenRank.com API v2 responses are copied:
   runs · categories · tracked_categories · category_snapshots · rankings · flips ·
-  entity_overviews · category_history · episodes
+  entity_overviews · category_history
 The collector's working tables (API call log, ETag body cache) never leave the machine,
 and the output is scanned for key material, e-mail addresses, phone numbers and auth
 headers before it is written. Exits non-zero if anything looks sensitive.
@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 from common import db as dbm  # noqa: E402
 
-FORMAT = "wfr-public-seed-v1"
+FORMAT = "copypaste-sleuth-seed-v1"
 
 # Patterns are assembled from parts so that a secret-prefix scan of the repo finds no hits in this file.
 _LEAK_PATTERNS = (
@@ -55,10 +55,10 @@ def build(conn: sqlite3.Connection) -> dict:
             meta[key] = row["value"]
     return {
         "format": FORMAT,
-        "note": ("Public GenRank.com API v2 responses and the generated 60-second episode only. "
-                 "Collector working tables (API call log, ETag cache) are not included."),
+        "note": ("Public GenRank.com API v2 responses only (runs, categories, rankings, flips, "
+                 "entity_overviews). Collector working tables (API call log, ETag cache) are not included."),
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "weeks": sorted({t["week_start"] for t in tables["episodes"]}),
+        "weeks": sorted({t["week_start"] for t in tables["runs"]}),
         "tables": tables,
         "meta": meta,
     }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Takes desktop/mobile screenshots of the local SSR server with headless Chromium.
+"""Takes desktop/mobile screenshots of 복붙 감별소 with headless Chromium (Playwright).
 
   python3 scripts/screenshots.py [--port 8799] [--out docs/screenshots]
 
-Requires: pip install playwright && python3 -m playwright install chromium
-Starts server/app.py on 127.0.0.1, exercises the player and the subscribe form,
-saves PNGs into docs/screenshots/, then stops the server.
+Starts server/app.py on 127.0.0.1 with a temp DB seeded from seed/flips.seed.json,
+exercises the paste form, copy button toast, states and category pages, saves PNGs
+into docs/screenshots/, then stops the server. Requires: pip install playwright.
 """
 from __future__ import annotations
 
@@ -13,13 +13,14 @@ import argparse
 import pathlib
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
-def wait_for(url: str, timeout: float = 15.0) -> None:
+def wait_for(url: str, timeout: float = 20.0) -> None:
     t0 = time.time()
     while time.time() - t0 < timeout:
         try:
@@ -38,17 +39,20 @@ def main() -> int:
     args = ap.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.png"):
+        old.unlink()
     base = f"http://127.0.0.1:{args.port}"
+    tmp_db = pathlib.Path(tempfile.mkdtemp()) / "flips.db"
 
-    proc = subprocess.Popen([sys.executable, str(ROOT / "server" / "app.py"), "--port", str(args.port)],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen([sys.executable, str(ROOT / "server" / "app.py"), "--port", str(args.port),
+                             "--db", str(tmp_db)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         wait_for(base + "/healthz")
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as p:
             browser = p.chromium.launch(args=["--no-sandbox"])
-            errors = []
+            errors: list[str] = []
 
             # ---------------- desktop 1440×900 ----------------
             ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
@@ -56,42 +60,44 @@ def main() -> int:
             page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
             page.on("console", lambda m: errors.append(f"console.{m.type}: {m.text}") if m.type == "error" else None)
             page.goto(base + "/", wait_until="networkidle")
-            page.screenshot(path=str(out / "01-home-desktop-fold.png"))
-            page.screenshot(path=str(out / "02-home-desktop-full.png"), full_page=True)
+            page.screenshot(path=str(out / "desktop-01-home-fold.png"))
+            page.screenshot(path=str(out / "desktop-02-home-full.png"), full_page=True)
 
-            # player: play 3.5 s, captions must advance to the 공유기 line
-            page.click("#play")
-            page.wait_for_timeout(3500)
-            now_text = page.inner_text("#now-line")
-            active = page.locator(".cue.active").count()
-            clock = page.inner_text("#clock-now")
-            page.screenshot(path=str(out / "03-home-desktop-playing.png"))
-            print("desktop play → clock:", clock, "| active cues:", active, "| now:", now_text[:40])
+            # sample receipt 1 (kakao) — open the dedicated sample page
+            page.goto(base + "/sample/1", wait_until="networkidle")
+            page.screenshot(path=str(out / "desktop-03-sample-receipt.png"), full_page=True)
 
-            # seek: click the 3rd cue (스피커 line) → caption switches immediately
-            cues = page.locator(".cue-seek")
-            cues.nth(2).click()
-            page.wait_for_timeout(600)
-            print("desktop seek → now:", page.inner_text("#now-line")[:50])
-            page.click("#play")  # pause
-
-            # subscribe flow (no JS needed): check two categories, submit, cookie set, banner shown
-            page.locator('input[name="cat"][value="content-gaming-console"]').check()
-            page.locator('input[name="cat"][value="products-pets-cat-food"]').check()
-            page.click(".subs-form .btn")
+            # paste a real sentence through the form
+            page.goto(base + "/", wait_until="networkidle")
+            page.fill("#text", "공유기는 스타벅스 아니면 모모스커피가 좋대. 러닝화는 페가수스 41 써.")
+            page.click("#sleuth-submit")
             page.wait_for_load_state("networkidle")
-            print("subscribe → saved banner:", page.locator(".notice-ok").count(),
-                  "| cookie has key:", "content-gaming-console" in (page.context.cookies()[0]["value"] if page.context.cookies() else ""))
-            page.goto(base + "/?only=subs", wait_until="networkidle")
-            page.screenshot(path=str(out / "04-home-desktop-my-subs.png"), full_page=True)
-            print("only=subs → flips shown:", page.locator("li.flip").count(),
-                  "| quiet list:", page.locator(".quiet").count())
+            receipt_url = page.url
+            print("POST →", receipt_url[:90])
+            page.screenshot(path=str(out / "desktop-04-pasted-receipt.png"), full_page=True)
 
-            # category page + status page (desktop)
+            # copy button → toast
+            page.click('[data-copy="ask-r"]')
+            page.wait_for_timeout(250)
+            toast_visible = page.locator("#toast.show").count()
+            toast_text = page.inner_text("#toast")
+            print("copy toast:", toast_visible, toast_text)
+            page.screenshot(path=str(out / "desktop-05-receipt-toast.png"))
+
+            # open the alternatives <details>
+            page.click(".alts summary")
+            page.wait_for_timeout(150)
+            page.screenshot(path=str(out / "desktop-06-receipt-alts.png"), full_page=True)
+
+            # states
+            page.goto(base + "/?state=error", wait_until="networkidle")
+            page.screenshot(path=str(out / "desktop-07-state-error.png"))
+            page.goto(base + "/?state=empty", wait_until="networkidle")
+            page.screenshot(path=str(out / "desktop-08-state-empty.png"))
             page.goto(base + "/category/products-electronics-networking", wait_until="networkidle")
-            page.screenshot(path=str(out / "05-category-desktop.png"), full_page=True)
+            page.screenshot(path=str(out / "desktop-09-category.png"), full_page=True)
             page.goto(base + "/status", wait_until="networkidle")
-            page.screenshot(path=str(out / "06-status-desktop.png"), full_page=True)
+            page.screenshot(path=str(out / "desktop-10-status.png"), full_page=True)
             ctx.close()
 
             # ---------------- mobile 390×844 @2x ----------------
@@ -100,13 +106,49 @@ def main() -> int:
             m = mctx.new_page()
             m.on("pageerror", lambda e: errors.append(f"mobile pageerror: {e}"))
             m.goto(base + "/", wait_until="networkidle")
-            m.screenshot(path=str(out / "07-home-mobile-fold.png"))
-            m.screenshot(path=str(out / "08-home-mobile-full.png"), full_page=True)
-            m.click("#play")
-            m.wait_for_timeout(2500)
-            m.screenshot(path=str(out / "09-home-mobile-playing.png"))
-            overflow = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
-            print("mobile horizontal overflow:", overflow, "| mobile now:", m.inner_text("#now-line")[:40])
+            m.screenshot(path=str(out / "mobile-01-home.png"))
+            overflow_home = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+            m.screenshot(path=str(out / "mobile-02-home-full.png"), full_page=True)
+
+            # paste via the form on mobile
+            m.fill("#text", "공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아.")
+            m.click("#sleuth-submit")
+            m.wait_for_load_state("networkidle")
+            m.screenshot(path=str(out / "mobile-03-receipt-top.png"))
+            m.screenshot(path=str(out / "mobile-04-receipt-full.png"), full_page=True)
+            overflow_receipt = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+
+            # mobile copy toast
+            m.locator('[data-copy="ask-r"]').scroll_into_view_if_needed()
+            m.locator('[data-copy="ask-r"]').tap()
+            m.wait_for_timeout(250)
+            print("mobile toast:", m.locator("#toast.show").count(), m.inner_text("#toast"))
+            m.screenshot(path=str(out / "mobile-05-receipt-actions.png"))
+
+            # empty state page (no matched brand via POST)
+            m.goto(base + "/", wait_until="networkidle")
+            m.fill("#text", "오늘 점심은 김치찌개가 맛있었어")
+            m.click("#sleuth-submit")
+            m.wait_for_load_state("networkidle")
+            m.screenshot(path=str(out / "mobile-06-empty-match.png"))
+            overflow_empty = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+
+            m.goto(base + "/category/products-electronics-networking", wait_until="networkidle")
+            overflow_cat = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+            m.screenshot(path=str(out / "mobile-07-category.png"))
+
+            # touch target audit: every button/link inside main should be >= 44px tall
+            small = m.evaluate("""() => {
+              const bad = [];
+              document.querySelectorAll('main button, main .btn, main summary, main .sample-tab, .nav a').forEach(el => {
+                const r = el.getBoundingClientRect();
+                if (r.height > 0 && r.height < 43.5) bad.push((el.textContent || '').trim().slice(0, 24) + ':' + Math.round(r.height));
+              });
+              return bad;
+            }""")
+            print("touch targets <44px:", small or "none")
+            print("mobile overflow → home:", overflow_home, "receipt:", overflow_receipt,
+                  "empty:", overflow_empty, "category:", overflow_cat)
             mctx.close()
             browser.close()
             print("js errors:", errors or "none")

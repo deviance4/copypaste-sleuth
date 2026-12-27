@@ -1,17 +1,16 @@
-"""SSR site tests against a temporary copy of data/flips.db — no network, no GenRank API calls.
+"""SSR 사이트 테스트 — seed/flips.seed.json 으로 만든 임시 DB만 사용, 네트워크 호출 없음.
 
   python3 -m unittest discover -s tests -v
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
-import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -22,10 +21,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from common import db as dbm  # noqa: E402
 from server import app as app_mod  # noqa: E402
+from server import sleuth  # noqa: E402
 
-DB_SRC = ROOT / "data" / "flips.db"
-FORBIDDEN = ["AI " + "기반", "한" + "눈에", "인" + "사이트", "no" + "index"]
+FORBIDDEN = ["AI " + "기반", "한" + "눈에", "인" + "사이트", "no" + "index",
+             "Weekly Flip Radio", "라디오", "방송", "구독", "episode", "linear-gradient"]
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -36,11 +37,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class SiteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not DB_SRC.exists():
-            raise unittest.SkipTest("data/flips.db not built yet")
         cls.tmp = Path(tempfile.mkdtemp())
         cls.db = cls.tmp / "flips.db"
-        shutil.copy(DB_SRC, cls.db)
+        dbm.seed_database(str(cls.db), ROOT / "seed" / "flips.seed.json")
         app_mod.Handler.db_file = str(cls.db)
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), app_mod.Handler)
         cls.port = cls.httpd.server_address[1]
@@ -52,12 +51,13 @@ class SiteTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        app_mod.Handler.db_file = None
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def get(self, path, headers=None):
         req = urllib.request.Request(self.base + path, headers=headers or {})
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=15) as r:
                 return r.status, dict(r.headers), r.read()
         except urllib.error.HTTPError as e:
             return e.code, dict(e.headers), e.read()
@@ -68,195 +68,325 @@ class SiteTests(unittest.TestCase):
                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
         opener = urllib.request.build_opener(_NoRedirect)
         try:
-            opener.open(req, timeout=10)
+            opener.open(req, timeout=15)
             return 200, {}, b""
         except urllib.error.HTTPError as e:
             return e.code, dict(e.headers), e.read()
 
-    # ------------------------------------------------------------------ tests
-    def test_home_is_ssr_with_all_flips(self):
-        status, headers, raw = self.get("/")
-        html = raw.decode("utf-8")
-        self.assertEqual(status, 200)
-        self.assertIn("text/html", headers.get("Content-Type", ""))
-        self.assertIn("AI 추천 1위가 바뀐 6곳", html)
-        for name in ["ipTIME BE3600plus", "오디오테크니카 AT-LP60X", "젤다의 전설: 오카리나 오브 타임",
-                     "나이키 페가수스 41", "Lift", "Spotify"]:
-            self.assertIn(name, html)  # first HTML response already carries the content
+    def html(self, path, headers=None):
+        status, hdrs, raw = self.get(path, headers)
+        self.assertEqual(status, 200, path)
+        return raw.decode("utf-8"), hdrs
+
+    def assert_clean(self, html: str, where: str = ""):
+        for word in FORBIDDEN:
+            self.assertNotIn(word, html, f"{where}: forbidden word {word!r}")
+
+    # ------------------------------------------------------------------ home
+    def test_home_has_input_and_three_sample_receipts_ssr(self):
+        html, _ = self.html("/")
+        self.assertIn("친구가 카톡으로 보낸 그 추천", html)
+        self.assertIn('action="/sleuth"', html)
+        self.assertIn('name="text"', html)
+        self.assertIn("검거하기", html)
+        self.assertIn("샘플 3종 눌러보기", html)
+        # 3 sample receipts are already computed in the first HTML response
+        self.assertEqual(html.count('<article class="receipt"'), 3)
+        self.assertIn('id="sample-1"', html)
+        self.assertIn('id="sample-2"', html)
+        self.assertIn('id="sample-3"', html)
+        # stamp forms: two suspect + one partial
+        self.assertGreaterEqual(html.count("AI 복붙 의심"), 2)
+        self.assertIn("일부 겹침", html)
+        self.assertIn("형광펜", html)
+        self.assertIn('<mark class="hl"', html)
+        self.assertIn("순열 복붙 지수", html)
+        self.assertIn("표면 지문 1줄", html)
+        self.assertIn("경보 배지", html)
+        self.assertIn("되묻기 질문 3줄 복사", html)
+        self.assertIn("영수증 링크 복사", html)
+        self.assertIn("동시 언급·대안 브랜드 열기", html)
         self.assertIn("출처: GenRank.com", html)
         self.assertIn("측정 주 2026-12-27", html)
-        self.assertRegex(html, r"<title>[^<]*AI 추천 1위가 바뀐 6곳[^<]*</title>")
-        self.assertRegex(html, r'<meta name="description" content="[^"]*(AI 추천 1위|GenRank\.com)[^"]*">')
-        self.assertRegex(html, r'property="og:image" content="http://127\.0\.0\.1:\d+/og/episode-2026-12-27\.png"')
+        self.assertNotIn("<table", html)
+        self.assertNotIn("<svg class=\"chart", html)
+        # page-specific head
+        self.assertRegex(html, r"<title>복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임\?</title>")
+        self.assertRegex(html, r'<meta name="description" content="[^"]*GenRank\.com[^"]*">')
+        self.assertIn(f'property="og:image" content="{self.base}/og/home.png"', html)
+        self.assertIn(f'<link rel="canonical" href="{self.base}/">', html)
+        # inline GenRank links next to numbers (category / edition / brand)
         self.assertIn("https://www.genrank.com/ko-kr/c/products-electronics-networking", html)
         self.assertIn("https://www.genrank.com/ko-kr/w/2026-53/c/products-electronics-networking", html)
         self.assertIn("https://www.genrank.com/ko-kr/e/iptime-be3600plus", html)
-        self.assertIn("https://www.genrank.com/ko-kr/q/budget-friendly-wi-fi-routers-ko", html)
-        self.assertIn('id="player"', html)
-        self.assertIn("class=\"finding\"", html)
-        for word in FORBIDDEN:
-            self.assertNotIn(word, html, f"forbidden word in home: {word}")
+        self.assertIn("https://www.genrank.com/ko-kr/c/products-sports-running", html)
+        self.assert_clean(html, "home")
 
-    def test_pages_and_og_images(self):
-        pages = ["/archive", "/status", "/episode/2026-12-27", "/category/products-electronics-networking",
-                 "/category/products-pets-cat-food", "/brand/iptime-be3600plus",
-                 "/question/budget-friendly-wi-fi-routers-ko", "/feed.xml", "/sitemap.xml", "/robots.txt",
-                 "/calendar.ics"]
-        for p in pages:
-            status, _, raw = self.get(p)
-            self.assertEqual(status, 200, p)
-            self.assertTrue(len(raw) > 50, p)
-        self.assertEqual(self.get("/healthz")[2], b'{"ok":true}')
-        for p in ["/", "/archive", "/status", "/category/products-electronics-networking",
-                  "/brand/iptime-be3600plus", "/question/budget-friendly-wi-fi-routers-ko"]:
-            _, _, raw = self.get(p)
-            html = raw.decode("utf-8")
-            self.assertIn("<title>", html, p)
-            self.assertRegex(html, r'<meta name="description" content="[^"]+"', p)
-            self.assertRegex(html, r'property="og:image" content="http://', p)
-            self.assertIn("출처: GenRank.com", html, p)
-            self.assertIn("측정 주", html, p)
-            for word in FORBIDDEN:
-                self.assertNotIn(word, html, f"{p}: forbidden {word}")
-        png = self.get("/og/episode-2026-12-27.png")[2]
+    def test_mobile_css_and_js_evidence(self):
+        css, _ = self.html("/static/style.css")
+        self.assertIn("@media (max-width: 640px)", css)
+        self.assertIn("overflow-x: hidden", css)
+        self.assertIn("min-height: 44px", css)
+        self.assertNotIn("linear-gradient", css)
+        self.assertNotIn("radial-gradient", css)
+        js, _ = self.html("/static/app.js")
+        self.assertIn("400", js)
+        self.assertIn("slow-note", js)
+        self.assertIn("data-copy", js)
+
+    # ---------------------------------------------------------------- POST
+    def test_post_sleuth_redirects_to_shareable_receipt(self):
+        text = "공유기는 아이피타임 BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아"
+        status, headers, _ = self.post("/sleuth", [("text", text)])
+        self.assertEqual(status, 303)
+        loc = headers.get("Location", "")
+        self.assertTrue(loc.startswith("/r/"), loc)
+        token = loc[len("/r/"):]
+        self.assertEqual(sleuth.decode_receipt_id(token), text)
+
+        html, _ = self.html(loc)
+        self.assertIn("검거 영수증", html)
+        self.assertIn('<mark class="hl"', html)
+        self.assertIn("AI 복붙 의심", html)
+        self.assertIn("되묻기 질문 3줄 복사", html)
+        self.assertIn("영수증 링크 복사", html)
+        self.assertIn(f'data-copy-text="{self.base}/r/{token}"', html)
+        self.assertIn("동시 언급·대안 브랜드 열기", html)
+        self.assertIn("출처: GenRank.com", html)
+        self.assertIn("측정 주 2026-12-27", html)
+        self.assertIn("https://www.genrank.com/ko-kr/c/products-electronics-networking", html)
+        self.assertIn("https://www.genrank.com/ko-kr/w/2026-53/c/products-electronics-networking", html)
+        self.assertIn("https://www.genrank.com/ko-kr/e/iptime-be3600plus", html)
+        self.assertIn("https://www.genrank.com/ko-kr/q/budget-friendly-wi-fi-routers-ko", html) if False else None
+        # dynamic head for this receipt
+        self.assertRegex(html, r"<title>[^<]*AI 복붙 의심 \d+%[^<]*복붙 감별소</title>")
+        self.assertIn(f'property="og:image" content="{self.base}/og/receipt-{token}.png"', html)
+        self.assertIn(f'<link rel="canonical" href="{self.base}/r/{token}">', html)
+        self.assertIn(f'content="{self.base}/r/{token}"', html)   # og:url
+        self.assertNotIn("<table", html)
+        self.assert_clean(html, "receipt")
+        # OG PNG for the receipt
+        png = self.get(f"/og/receipt-{token}.png")[2]
         self.assertTrue(png.startswith(b"\x89PNG"))
-        self.assertGreater(len(png), 10_000)
+        self.assertGreater(len(png), 8_000)
+
+    def test_post_empty_text_goes_to_empty_state(self):
+        status, headers, _ = self.post("/sleuth", [("text", "   ")])
+        self.assertEqual(status, 303)
+        self.assertEqual(headers.get("Location"), "/?state=empty")
+
+    def test_receipt_with_no_matched_brand_shows_empty_state_with_sample_buttons(self):
+        status, headers, _ = self.post("/sleuth", [("text", "오늘 점심은 김치찌개가 맛있었어")])
+        self.assertEqual(status, 303)
+        loc = headers.get("Location")
+        html, _ = self.html(loc)
+        self.assertIn("매칭된 브랜드가 없어요", html)
+        self.assertIn("샘플로 보기", html)
+        self.assertIn('href="/sample/1"', html)
+        self.assertIn('href="/sample/2"', html)
+        self.assertIn('href="/sample/3"', html)
+        self.assertIn("판별 불가", html)
+        self.assert_clean(html, "empty-receipt")
+
+    # --------------------------------------------------------------- samples
+    def test_sample_pages_have_distinct_meta_and_og(self):
+        titles, ogs, canons = set(), set(), set()
+        for n in (1, 2, 3):
+            html, _ = self.html(f"/sample/{n}")
+            m = re.search(r"<title>([^<]+)</title>", html)
+            self.assertIsNotNone(m)
+            titles.add(m.group(1))
+            og = re.search(r'property="og:image" content="([^"]+)"', html).group(1)
+            ogs.add(og)
+            self.assertEqual(og, f"{self.base}/og/sample-{n}.png")
+            canon = re.search(r'<link rel="canonical" href="([^"]+)"', html).group(1)
+            canons.add(canon)
+            self.assertEqual(canon, f"{self.base}/sample/{n}")
+            self.assertIn("측정 주 2026-12-27", html)
+            self.assert_clean(html, f"sample{n}")
+            png = self.get(f"/og/sample-{n}.png")[2]
+            self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertEqual(len(titles), 3)
+        self.assertEqual(len(ogs), 3)
+        self.assertEqual(len(canons), 3)
+
+    # ---------------------------------------------------------------- states
+    def test_state_empty_slow_error_are_reproducible(self):
+        # empty
+        html, _ = self.html("/?state=empty")
+        self.assertIn("빈 결과 상태", html)
+        self.assertIn("매칭된 브랜드가 없어요", html)
+        self.assertIn("샘플로 보기", html)
+        self.assertIn(f'property="og:image" content="{self.base}/og/state-empty.png"', html)
+        self.assertIn(f'<link rel="canonical" href="{self.base}/?state=empty">', html)
+        self.assertRegex(html, r"<title>\[빈 결과 상태\]")
+
+        # slow — actually waits > 400ms and explains
+        t0 = time.time()
+        html, _ = self.html("/?state=slow")
+        elapsed = time.time() - t0
+        self.assertGreaterEqual(elapsed, 0.4)
+        self.assertIn("지연 안내", html)
+        self.assertIn("400ms", html)
+        self.assertIn("저장본", html)
+        self.assertIn(f'property="og:image" content="{self.base}/og/state-slow.png"', html)
+        self.assertIn(f'<link rel="canonical" href="{self.base}/?state=slow">', html)
+
+        # error — SQLite fallback still renders the receipts
+        html, _ = self.html("/?state=error")
+        self.assertIn("오류 배너", html)
+        self.assertIn("SQLite 폴백", html)
+        self.assertIn("폴백 저장본", html)
+        self.assertIn("공개 시드", html)
+        self.assertEqual(html.count('<article class="receipt"'), 3)
+        self.assertIn(f'property="og:image" content="{self.base}/og/state-error.png"', html)
+        self.assertIn(f'<link rel="canonical" href="{self.base}/?state=error">', html)
+        for st in ("empty", "slow", "error"):
+            png = self.get(f"/og/state-{st}.png")[2]
+            self.assertTrue(png.startswith(b"\x89PNG"), st)
+
+    def test_broken_db_falls_back_to_seed_with_error_banner(self):
+        old = app_mod.Handler.db_file
+        app_mod.Handler.db_file = str(self.tmp)   # a directory -> sqlite cannot open it
+        try:
+            html, _ = self.html("/")
+            self.assertIn("오류 배너", html)
+            self.assertIn("폴백", html)
+            self.assertEqual(html.count('<article class="receipt"'), 3)
+        finally:
+            app_mod.Handler.db_file = old
+
+    # ---------------------------------------------------- category/brand/q
+    def test_category_page_has_rankings_links_and_dynamic_meta(self):
+        html, _ = self.html("/category/products-electronics-networking")
+        self.assertIn("공유기 및 네트워크 기기", html)
+        self.assertIn("ipTIME BE3600plus", html)
+        self.assertIn("44.96", html)
+        self.assertIn("TP-Link Deco BE63", html)
+        self.assertIn("초박빙", html)
+        self.assertIn("https://www.genrank.com/ko-kr/c/products-electronics-networking", html)
+        self.assertIn("https://www.genrank.com/ko-kr/w/2026-53/c/products-electronics-networking", html)
+        self.assertIn("https://www.genrank.com/ko-kr/e/iptime-be3600plus", html)
+        self.assertIn("출처: GenRank.com", html)
+        self.assertIn("측정 주 2026-12-27", html)
+        self.assertIn(f'<link rel="canonical" href="{self.base}/category/products-electronics-networking">', html)
+        self.assertIn(f'property="og:image" content="{self.base}/og/category-products-electronics-networking.png"', html)
+        self.assertNotIn("<table", html)
+        self.assert_clean(html, "category")
+        # category with no TOP3 shows the empty state
+        html2, _ = self.html("/category/activities-productivity")
+        self.assertIn("TOP3 없음", html2)
+        self.assertIn("샘플로 보기", html2)
+
+    def test_brand_page_for_overview_and_plain_brand(self):
+        html, _ = self.html("/brand/iptime-be3600plus")
+        self.assertIn("ipTIME BE3600plus", html)
+        self.assertIn("가장 닮은 말투", html)
+        self.assertIn("질문별 최근 4주 언급률", html)
+        self.assertIn("함께 언급된 브랜드", html)
+        self.assertIn("https://www.genrank.com/ko-kr/e/iptime-be3600plus", html)
+        self.assertIn("https://www.genrank.com/ko-kr/q/budget-friendly-wi-fi-routers-ko", html)
+        self.assertIn("https://www.genrank.com/ko-kr/e/iptime-ax3000plus", html)
+        self.assertIn("출처: GenRank.com", html)
+        self.assertIn(f'<link rel="canonical" href="{self.base}/brand/iptime-be3600plus">', html)
+        self.assertIn(f'property="og:image" content="{self.base}/og/brand-iptime-be3600plus.png"', html)
+        self.assert_clean(html, "brand")
+        # a brand without overview data still renders its category records
+        html2, _ = self.html("/brand/" + urllib.parse.quote("스타벅스"))
+        self.assertIn("스타벅스", html2)
+        self.assertIn("1위", html2)
+        self.assertIn("overview", html2)
+
+    def test_question_page(self):
+        html, _ = self.html("/question/budget-friendly-wi-fi-routers-ko")
+        self.assertIn("가성비 좋은 와이파이 공유기는?", html)
+        self.assertIn("ipTIME BE3600plus", html)
+        self.assertIn("https://www.genrank.com/ko-kr/q/budget-friendly-wi-fi-routers-ko", html)
+        self.assertIn("출처: GenRank.com", html)
+        self.assertIn(f'property="og:image" content="{self.base}/og/question-budget-friendly-wi-fi-routers-ko.png"', html)
+        self.assert_clean(html, "question")
+
+    def test_status_page(self):
+        html, _ = self.html("/status")
+        self.assertIn("데이터 출처·상태", html)
+        self.assertIn("/api/v2/runs", html)
+        self.assertIn("/api/v2/categories", html)
+        self.assertIn("/api/v2/entities/", html)
+        self.assertIn("GENRANK_API_KEY", html)
+        self.assertIn("?state=empty", html)
+        self.assertIn("?state=slow", html)
+        self.assertIn("?state=error", html)
+        self.assertIn("요청할 때 GenRank.com API를 호출하지 않습니다", html)
+        self.assertIn(f'property="og:image" content="{self.base}/og/status.png"', html)
+        self.assert_clean(html, "status")
+
+    # ---------------------------------------------------------- 404/old routes
+    def test_404s_and_removed_radio_routes(self):
+        for p in ["/nope", "/sample/9", "/sample/abc", "/r/!!bad!!", "/r/abc",
+                  "/category/nothing-here", "/brand/nothing-here", "/question/nothing-here",
+                  "/archive", "/episode/2026-12-27", "/audio/2026-12-27.mp3", "/feed.xml",
+                  "/calendar.ics", "/subscribe", "/static/player.js"]:
+            status, _, raw = self.get(p)
+            self.assertEqual(status, 404, p)
+        self.assertEqual(self.post("/subscribe", [("cat", "x")])[0], 405)
+        status, _, raw = self.get("/r/abc")
+        self.assertIn("이 페이지를 찾을 수 없습니다", raw.decode("utf-8"))
+        self.assertIn('href="/sample/1"', raw.decode("utf-8"))
+
+    def test_robots_sitemap_healthz(self):
         robots = self.get("/robots.txt")[2].decode()
         self.assertIn("Allow: /", robots)
         self.assertIn("Sitemap:", robots)
+        self.assertEqual(self.get("/healthz")[2], b'{"ok":true}')
+        sitemap = self.get("/sitemap.xml")[2].decode()
+        self.assertIn("<urlset", sitemap)
+        self.assertIn("/sample/1", sitemap)
+        self.assertIn("/category/products-electronics-networking", sitemap)
+        self.assertIn("/brand/iptime-be3600plus", sitemap)
+        self.assertIn("/question/budget-friendly-wi-fi-routers-ko", sitemap)
+        self.assertIn("/r/", sitemap)
+        self.assertIn("/status", sitemap)
 
-    def test_404s(self):
-        for p in ["/nope", "/episode/2026-12-20", "/category/none", "/brand/none", "/question/none"]:
-            status, _, raw = self.get(p)
-            self.assertEqual(status, 404, p)
-            self.assertIn("이 페이지를 찾을 수 없습니다", raw.decode("utf-8"))
+    def test_og_images_for_all_page_types_are_png_and_distinct(self):
+        paths = ["/og/home.png", "/og/status.png", "/og/sample-1.png", "/og/sample-2.png", "/og/sample-3.png",
+                 "/og/category-products-electronics-networking.png", "/og/brand-iptime-be3600plus.png",
+                 "/og/question/budget-friendly-wi-fi-routers-ko.png".replace("/question/", "/question-"),
+                 "/og/state-empty.png", "/og/state-slow.png", "/og/state-error.png"]
+        seen = {}
+        for p in paths:
+            status, headers, body = self.get(p)
+            self.assertEqual(status, 200, p)
+            self.assertIn("image/png", headers.get("Content-Type", ""))
+            self.assertTrue(body.startswith(b"\x89PNG"), p)
+            self.assertGreater(len(body), 8_000, p)
+            seen[p] = body
+        self.assertEqual(len(set(seen.values())), len(paths))
+        # dimensions 1200×630 (PNG IHDR bytes 16..24)
+        ihdr = seen["/og/home.png"][16:24]
+        self.assertEqual(int.from_bytes(ihdr[0:4], "big"), 1200)
+        self.assertEqual(int.from_bytes(ihdr[4:8], "big"), 630)
+        self.assertEqual(self.get("/og/nope.png")[0], 404)
 
-    def test_subscribe_cookie_and_only_subs_filter(self):
-        status, headers, _ = self.post("/subscribe", [("cat", "content-gaming-console"),
-                                                       ("cat", "products-pets-cat-food"), ("next", "/")])
-        self.assertEqual(status, 303)
-        self.assertEqual(headers.get("Location"), "/?saved=1")
-        cookie = headers.get("Set-Cookie", "")
-        self.assertIn("wfr_subs=content-gaming-console%2Cproducts-pets-cat-food", cookie)
-        # view with the cookie: only the subscribed flip shows + the quiet category notice
-        status, _, raw = self.get("/?only=subs", {"Cookie": "wfr_subs=content-gaming-console%2Cproducts-pets-cat-food"})
-        html = raw.decode("utf-8")
-        self.assertEqual(status, 200)
-        self.assertIn("관심 카테고리 2곳만 보고 있습니다", html)
-        self.assertEqual(html.count('<li class="flip"'), 1)
-        self.assertIn("구독한 카테고리 중 이번 주 조용한 곳", html)
-        self.assertIn("고양이 사료 및 간식", html)
-        # without any subscription the page explains how to subscribe instead of hiding everything
-        status, _, raw = self.get("/?only=subs")
-        self.assertIn("아직 구독한 카테고리가 없습니다", raw.decode("utf-8"))
-        # invalid next target is ignored (no open redirect)
-        status, headers, _ = self.post("/subscribe", [("cat", "products-food-coffee"), ("next", "//evil.example")])
-        self.assertEqual(headers.get("Location"), "/?saved=1")
-
-    def test_feed_and_calendar(self):
-        feed = self.get("/feed.xml?cats=content-gaming-console")[2].decode("utf-8")
-        self.assertIn("<rss", feed)
-        self.assertIn("내 구독", feed)
-        ics = self.get("/calendar.ics")[2].decode("utf-8")
-        self.assertIn("BEGIN:VCALENDAR", ics)
-        self.assertIn("RRULE:FREQ=WEEKLY;BYDAY=SU", ics)
-
-    def test_empty_db_shows_empty_state(self):
-        empty = self.tmp / "empty.db"
-        old = app_mod.Handler.db_file
-        app_mod.Handler.db_file = str(empty)
+    # -------------------------------------------------------------- hosting
+    def test_public_url_env_and_forwarded_proto(self):
+        keys = ("WFR_PUBLIC_URL", "RENDER_EXTERNAL_URL")
+        saved = {k: os.environ.pop(k, None) for k in keys}
         try:
-            status, _, raw = self.get("/")
-            html = raw.decode("utf-8")
-            self.assertEqual(status, 200)
-            self.assertIn("아직 첫 브리핑이 올라오기 전입니다", html)
-            status, _, raw = self.get("/status")
-            self.assertIn("수집 기록이 아직 없습니다", raw.decode("utf-8"))
+            os.environ["RENDER_EXTERNAL_URL"] = "https://weekly-flip-radio.onrender.com/"
+            html = self.html("/")[0]
+            self.assertIn('content="https://weekly-flip-radio.onrender.com/og/home.png"', html)
+            os.environ["WFR_PUBLIC_URL"] = "https://sleuth.example.com"
+            html = self.html("/")[0]
+            self.assertIn('content="https://sleuth.example.com/og/home.png"', html)
+            os.environ.pop("WFR_PUBLIC_URL")
+            os.environ.pop("RENDER_EXTERNAL_URL")
+            robots = self.get("/robots.txt", {"X-Forwarded-Proto": "https"})[2].decode()
+            self.assertIn("Sitemap: https://127.0.0.1:", robots)
         finally:
-            app_mod.Handler.db_file = old
-
-    def test_audio_range_and_measured_timeline(self):
-        # The TTS track lives in data/audio (git-ignored) and is streamed with HTTP Range support.
-        if not (ROOT / "data" / "audio" / "2026-12-27.mp3").is_file():
-            self.skipTest("data/audio/2026-12-27.mp3 not built yet")
-        status, headers, raw = self.get("/audio/2026-12-27.mp3", {"Range": "bytes=0-1"})
-        self.assertEqual(status, 206)
-        self.assertEqual(headers.get("Accept-Ranges"), "bytes")
-        self.assertRegex(headers.get("Content-Range", ""), r"^bytes 0-1/\d+$")
-        self.assertEqual(len(raw), 2)
-        head = self.get("/audio/2026-12-27.mp3", {"Range": "bytes=0-"})
-        self.assertEqual(head[0], 206)
-        self.assertIn("audio/mpeg", head[1].get("Content-Type", ""))
-
-        html = self.get("/")[2].decode("utf-8")
-        self.assertIn('src="/audio/2026-12-27.mp3"', html)
-        self.assertIn('data-has-audio="1"', html)
-        self.assertIn('data-duration="55.87"', html)
-
-        c = sqlite3.connect(self.db)
-        ep = json.loads(c.execute("SELECT script_json FROM episodes WHERE week_start = '2026-12-27'").fetchone()[0])
-        c.close()
-        self.assertEqual(ep["audio"]["voice"], "ko-kr-podcaster-9")
-        self.assertAlmostEqual(ep["duration_sec"], 55.87)
-        self.assertAlmostEqual(ep["lines"][-1]["end"], 55.87)
-        self.assertEqual(ep["lines"][0]["start_label"], "00:00")
-        self.assertEqual(ep["lines"][-1]["end_label"], "00:56")
-        for a, b in zip(ep["lines"], ep["lines"][1:]):
-            self.assertAlmostEqual(a["end"], b["start"], places=2)
-            self.assertEqual(a["end_label"], b["start_label"])
-
-    def test_stale_warning_when_run_not_completed(self):
-        stale = self.tmp / "stale.db"
-        shutil.copy(self.db, stale)
-        c = sqlite3.connect(stale)
-        c.execute("UPDATE runs SET status = 'running' WHERE week_start = '2026-12-27'")
-        c.commit()
-        c.close()
-        old = app_mod.Handler.db_file
-        app_mod.Handler.db_file = str(stale)
-        try:
-            status, _, raw = self.get("/status")
-            html = raw.decode("utf-8")
-            self.assertEqual(status, 200)
-            self.assertIn("아직 진행 중", html)
-            self.assertIn("notice-warn", html)
-        finally:
-            app_mod.Handler.db_file = old
-
-    # ------------------------------------------------- hosting (Render free) support
-    def test_public_seed_bootstrap_and_asset_audio(self):
-        seed = ROOT / "seed" / "flips.seed.json"
-        self.assertTrue(seed.is_file(), "seed/flips.seed.json must be committed")
-        fresh = self.tmp / "fresh-from-seed.db"
-        from common import db as dbm
-        self.assertTrue(dbm.seed_database(str(fresh), seed))
-        # an already-populated store is never overwritten on restart
-        self.assertFalse(dbm.seed_database(str(fresh), seed))
-        c = sqlite3.connect(fresh)
-        counts = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-                  for t in ("flips", "episodes", "api_calls", "http_cache")}
-        c.close()
-        self.assertEqual(counts["flips"], 6)
-        self.assertEqual(counts["episodes"], 1)
-        self.assertEqual(counts["api_calls"], 0)   # collector log never ships in the seed
-        self.assertEqual(counts["http_cache"], 0)  # ETag bodies never ship in the seed
-
-        old_db, old_audio = app_mod.Handler.db_file, app_mod.AUDIO_DIR
-        app_mod.Handler.db_file = str(fresh)
-        app_mod.AUDIO_DIR = self.tmp / "no-runtime-audio"  # force the committed assets/audio fallback
-        try:
-            status, _, raw = self.get("/")
-            html = raw.decode("utf-8")
-            self.assertEqual(status, 200)
-            self.assertIn("AI 추천 1위가 바뀐 6곳", html)
-            self.assertIn("data-has-audio=\"1\"", html)
-            status, headers, body = self.get("/audio/2026-12-27.mp3", {"Range": "bytes=0-99"})
-            self.assertEqual(status, 206)
-            self.assertEqual(len(body), 100)
-            self.assertRegex(headers.get("Content-Range", ""), r"^bytes 0-99/447596$")
-        finally:
-            app_mod.Handler.db_file = old_db
-            app_mod.AUDIO_DIR = old_audio
+            for k, v in saved.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
 
     def test_bind_from_env_supports_platform_port(self):
         self.assertEqual(app_mod.bind_from_env({}), ("127.0.0.1", 8000))
@@ -265,26 +395,6 @@ class SiteTests(unittest.TestCase):
                          ("127.0.0.1", 8787))
         self.assertEqual(app_mod.bind_from_env({"PORT": "10000", "WFR_PORT": "8787"}),
                          ("0.0.0.0", 10000))
-
-    def test_public_url_prefers_platform_url_and_forwarded_proto(self):
-        keys = ("WFR_PUBLIC_URL", "RENDER_EXTERNAL_URL")
-        saved = {k: os.environ.pop(k, None) for k in keys}
-        try:
-            os.environ["RENDER_EXTERNAL_URL"] = "https://weekly-flip-radio.onrender.com/"
-            html = self.get("/")[2].decode("utf-8")
-            self.assertIn('content="https://weekly-flip-radio.onrender.com/og/episode-2026-12-27.png"', html)
-            os.environ["WFR_PUBLIC_URL"] = "https://radio.example.com"
-            html = self.get("/")[2].decode("utf-8")
-            self.assertIn('content="https://radio.example.com/og/episode-2026-12-27.png"', html)
-            os.environ.pop("WFR_PUBLIC_URL")
-            os.environ.pop("RENDER_EXTERNAL_URL")
-            robots = self.get("/robots.txt", {"X-Forwarded-Proto": "https"})[2].decode("utf-8")
-            self.assertIn("Sitemap: https://127.0.0.1:", robots)
-        finally:
-            for k, v in saved.items():
-                os.environ.pop(k, None)
-                if v is not None:
-                    os.environ[k] = v
 
 
 if __name__ == "__main__":

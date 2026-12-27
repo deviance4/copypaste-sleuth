@@ -1,14 +1,19 @@
-"""Server-side HTML rendering for Weekly Flip Radio (stdlib only, no client-side data fetching).
+"""복붙 감별소 — SSR HTML 렌더링 (표준 라이브러리만, 클라이언트 데이터 요청 없음).
 
-Editorial radio-schedule look: off-white paper, ink, terracotta accent, monospace
-timestamps. Every page carries: title, meta description, og:image, canonical URL,
-"출처: GenRank.com", the measurement week, and links to the GenRank.com pages the
-numbers come from.
+감열지 영수증 톤: 종이(#FBF8F1) · 검정 잉크 · 빨간 도장 · 형광펜 <mark> · 점선 구분선.
+표·대시보드·막대그래프·6개 AI 비교표 없이, 원문(형광펜) + 도장 + 영수증 한 장으로만 보여줍니다.
+
+모든 페이지는
+  · render_head(title, description, og_image, canonical) 로 페이지마다 다른 head(meta/og/canonical)를
+    첫 SSR HTML에 출력하고
+  · 수치 블록 곁에 평문 "출처: GenRank.com · 측정 주 2026-12-27" 과 GenRank.com 원문 링크
+    (카테고리 /ko-kr/c/{key} · 에디션 /ko-kr/w/{week}/c/{key} · 브랜드 /ko-kr/e/{slug} · 질문 /ko-kr/q/{slug})
+    를 인라인으로 붙입니다.
 """
 from __future__ import annotations
 
+import hashlib
 import html
-import json
 
 from common.weekcode import (
     genrank_category_url,
@@ -20,67 +25,46 @@ from common.weekcode import (
     week_code,
 )
 
-SITE_NAME = "Weekly Flip Radio"
+SITE_NAME = "복붙 감별소"
+HOOK = "친구가 카톡으로 보낸 그 추천, AI 복붙임?"
+WEEK = "2026-12-27"  # 기본값 — 페이지 렌더 시 시드의 측정 주로 덮어쓴다
 
 
 def esc(value) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
-def score(x) -> str:
+def esc_nl(value) -> str:
+    return esc(value).replace("\n", "<br>")
+
+
+def num(x, digits: int = 2) -> str:
     try:
-        return f"{float(x):.2f}"
+        return f"{float(x):.{digits}f}"
     except (TypeError, ValueError):
         return "—"
 
 
-def pct(x) -> str:
+def pct_txt(x) -> str:
     try:
-        v = round(float(x) * 100, 1)
+        return f"{round(float(x) * 100, 1):g}%"
     except (TypeError, ValueError):
         return "—"
-    return f"{v:.1f}".rstrip("0").rstrip(".") + "%"
 
 
-def short_date(week: str) -> str:
-    try:
-        y, m, d = week.split("-")
-        return f"{int(m)}월 {int(d)}일"
-    except Exception:
-        return week or ""
+def source_line(week: str) -> str:
+    return f'<span class="src">출처: GenRank.com · 측정 주 {esc(week)}</span>'
 
 
-def _kind_label(line: dict) -> str:
-    k = line.get("kind")
-    if k == "intro":
-        return "오프닝"
-    if k == "flip":
-        return "1위 변동"
-    if k == "also":
-        return "그 밖에"
-    if k == "subscribe":
-        return "구독 안내"
-    if k == "outro":
-        return "출처"
-    return "대본"
+def _ext(url: str, label: str, cls: str = "ext") -> str:
+    return f'<a class="{cls}" href="{esc(url)}" target="_blank" rel="noopener">{esc(label)}</a>'
 
 
-# ------------------------------------------------------------------ chrome
-def page_shell(*, title: str, description: str, path: str, og_path: str, site_url: str,
-               body: str, active: str = "", extra_head: str = "", og_type: str = "website") -> str:
-    base = (site_url or "").rstrip("/")
-    canonical = f"{base}{path}"
-    og_url = f"{base}{og_path}"
-    nav = [("/", "이번 주", "home"), ("/archive", "지난 호", "archive"),
-           ("/#subscribe", "구독", "subscribe"), ("/status", "수집 상태", "status")]
-    nav_html = "".join(
-        f'<a href="{href}"{" aria-current=\"page\"" if key == active else ""}>{label}</a>'
-        for href, label, key in nav
-    )
-    return f"""<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
+# --------------------------------------------------------------------- head
+def render_head(title: str, description: str, og_image: str, canonical: str, *,
+                og_type: str = "website", extra: str = "") -> str:
+    """페이지마다 다른 title · description · og:image · canonical 을 첫 HTML의 <head>에 출력한다."""
+    return f"""<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)}</title>
 <meta name="description" content="{esc(description)}">
@@ -91,802 +75,753 @@ def page_shell(*, title: str, description: str, path: str, og_path: str, site_ur
 <meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{esc(description)}">
 <meta property="og:url" content="{esc(canonical)}">
-<meta property="og:image" content="{esc(og_url)}">
+<meta property="og:image" content="{esc(og_image)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{esc(title)}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{esc(title)}">
 <meta name="twitter:description" content="{esc(description)}">
-<meta name="twitter:image" content="{esc(og_url)}">
-<meta name="theme-color" content="#F4EFE6">
-<link rel="alternate" type="application/rss+xml" title="{SITE_NAME}" href="/feed.xml">
+<meta name="twitter:image" content="{esc(og_image)}">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#FBF8F1">
 <link rel="stylesheet" href="/static/style.css">
-<script src="/static/player.js" defer></script>
-{extra_head}</head>
+<script src="/static/app.js" defer></script>
+{extra}"""
+
+
+STATE_META = {
+    "empty": ("빈 결과 상태 — 매칭 0건", "추천 문장에서 GenRank.com AI 추천 순위에 기록된 브랜드를 찾지 못했을 때의 빈 결과 화면입니다.", "state-empty"),
+    "slow": ("지연 상태 — 400ms 초과 저장본 우선 표시", "응답이 400ms를 넘으면 저장된 시드로 먼저 보여주고 지연 안내를 띄우는 상태 화면입니다.", "state-slow"),
+    "error": ("오류 폴백 상태 — SQLite 시드로 표시", "SQLite 저장소를 읽지 못하면 공개 시드로 폴백하고 오류 배너를 띄우는 상태 화면입니다.", "state-error"),
+}
+
+
+def state_banner(state: str, week: str) -> str:
+    if state == "slow":
+        return ('<p class="notice notice-slow" role="status"><strong>지연 안내</strong> — 응답이 400ms를 넘어 '
+                f'저장본(측정 주 {esc(week)} 공개 시드)을 먼저 보여드립니다. 표시된 수치는 그대로예요.</p>')
+    if state == "error":
+        return ('<p class="notice notice-error" role="alert"><strong>오류 배너 · SQLite 폴백</strong> — 저장소(SQLite)를 읽지 못해 '
+                f'저장된 공개 시드(seed/flips.seed.json, 측정 주 {esc(week)})로 만든 폴백 저장본으로 표시 중입니다. '
+                'GenRank.com API는 요청 시 호출하지 않습니다.</p>')
+    if state == "empty":
+        return ('<p class="notice notice-empty" role="status"><strong>빈 결과 상태</strong> — 추천 문장에서 GenRank.com 순위에 '
+                '기록된 브랜드를 찾지 못했어요. 아래 <strong>샘플로 보기</strong>로 바로 열어볼 수 있어요.</p>')
+    return ""
+
+
+# ------------------------------------------------------------------- shell
+def page_shell(*, title: str, description: str, og_path: str, path: str, site_url: str, body: str,
+               active: str = "", og_type: str = "website", week: str = WEEK, state: str = "",
+               extra_head: str = "") -> str:
+    base = (site_url or "").rstrip("/")
+    og_image = f"{base}{og_path}"
+    canonical = f"{base}{path}"
+    nav = [("/", "검거소", "home"), ("/sample/1", "샘플 영수증", "sample"), ("/status", "데이터 출처", "status")]
+    nav_html = "".join(
+        f'<a href="{href}"{" aria-current=\"page\"" if key == active else ""}>{label}</a>'
+        for href, label, key in nav
+    )
+    head = render_head(title, description, og_image, canonical, og_type=og_type, extra=extra_head)
+    return f"""<!doctype html>
+<html lang="ko">
+<head>
+{head}
+</head>
 <body>
 <a class="skip" href="#main">본문으로 건너뛰기</a>
-<header class="nameplate">
-  <div class="nameplate-inner">
-    <a class="logo" href="/">Weekly Flip Radio<span class="logo-dot" aria-hidden="true">.</span></a>
-    <p class="tagline">일요일 아침 · 출근 전 60초 · AI 추천 1위가 바뀐 카테고리만 듣는 주간 라디오</p>
+<header class="site-head">
+  <div class="site-head-inner">
+    <a class="logo" href="/">복붙 감별소<span class="logo-dot" aria-hidden="true">.</span></a>
+    <p class="tagline">{esc(HOOK)}</p>
     <nav class="nav" aria-label="주요 메뉴">{nav_html}</nav>
   </div>
 </header>
 <main id="main">
+{state_banner(state, week)}
 {body}
 </main>
 <footer class="colophon">
   <div class="colophon-inner">
-    <p class="source-line">출처: GenRank.com <a href="{genrank_home()}" rel="noopener">원문 열기 ↗</a></p>
-    <p>Weekly Flip Radio는 GenRank.com 공개 API v2로 받은 주간 측정 결과를 저장해 다시 보여줍니다. GenRank.com 순위는 AI 서비스 답변에서 이름이 오른 정도를 잰 것이며, 제품의 품질이나 판매 순위가 아닙니다.</p>
-    <p class="colophon-links"><a href="/status">수집 상태</a> · <a href="/feed.xml">RSS</a> · <a href="/archive">지난 호</a> · <a href="{genrank_home()}" rel="noopener">GenRank.com 한국어 인덱스</a></p>
+    <p class="source-line">출처: GenRank.com · 측정 주 {esc(week)} · {_ext(genrank_home(), "GenRank.com 한국어 인덱스 ↗")}</p>
+    <p>복붙 감별소는 GenRank.com 공개 API v2로 받은 AI 추천 순위·표면 언급 기록과 붙여넣은 문장을 대조해 <strong>의심 신호</strong>를 보여줍니다. 복붙 여부를 단정하지 않으며, GenRank.com 순위는 AI 답변에서 이름이 오른 정도를 잰 것으로 제품의 품질이나 판매 순위가 아닙니다.</p>
+    <p class="colophon-links"><a href="/status">데이터 출처·상태</a> · <a href="/sample/1">샘플 1</a> · <a href="/sample/2">샘플 2</a> · <a href="/sample/3">샘플 3</a> · <a href="/?state=empty">빈 결과 상태</a> · <a href="/?state=error">오류 폴백 상태</a></p>
   </div>
 </footer>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
 """
 
 
-# ------------------------------------------------------------------- player
-def _clock(seconds: float) -> str:
-    s = int(round(float(seconds)))
-    return f"{s // 60:02d}:{s % 60:02d}"
-
-
-def _scale_svg(duration: float = 60) -> str:
-    """Tuner-style tick scale: big ticks every 5 s, small ticks every second."""
-    duration = float(duration)
-    ticks = []
-    for s in range(0, int(duration) + 1):
-        x = 6 + (s / duration) * 588
-        if s % 5 == 0:
-            ticks.append(f'<line x1="{x:.1f}" y1="2" x2="{x:.1f}" y2="26" class="tick major"/>')
-            if s % 15 == 0:
-                ticks.append(f'<text x="{x:.1f}" y="44" text-anchor="middle" class="tick-label">{s // 60}:{s % 60:02d}</text>')
-        else:
-            ticks.append(f'<line x1="{x:.1f}" y1="12" x2="{x:.1f}" y2="26" class="tick"/>')
-    return (f'<svg class="scale" viewBox="0 0 600 50" role="img" aria-label="0초에서 {duration:g}초까지의 눈금">'
-            + "".join(ticks) + "</svg>")
-
-
-def player_console(ep: dict, audio_url: str | None) -> str:
-    lines = ep["lines"]
-    first = lines[0]["text"] if lines else ""
-    audio_tag = ""
-    if audio_url:
-        audio_tag = f'<audio id="wfr-audio" preload="metadata" src="{esc(audio_url)}"></audio>'
-    note = ("음성 파일이 있으면 그대로 재생하고, 없으면 60초 타이머에 맞춰 자막을 따라갑니다."
-            if audio_url else "아직 음성 파일이 없어 60초 타이머로 대본을 따라갑니다. 재생을 누르면 자막이 시간에 맞춰 넘어갑니다.")
-    dur = float(ep['duration_sec'])
-    band = []
-    for ln in lines:
-        span = max(0.5, float(ln['end']) - float(ln['start']))
-        pct_w = span / dur * 100
-        band.append(f'<span class="band band-{esc(ln["kind"])}" style="width:{pct_w:.2f}%" '
-                    f'title="{esc(ln["start_label"])} {esc(_kind_label(ln))}"></span>')
-    return f"""
-<section class="console" id="player" aria-label="60초 라디오 플레이어"
-         data-duration="{dur:g}" data-has-audio="{'1' if audio_url else '0'}">
-  <div class="console-top">
-    <span class="onair"><span class="onair-dot" aria-hidden="true"></span> ON AIR · EP.{int(week_code(ep['week_start']).split('-')[1])} <span class="onair-date">· AI 추천 측정 {esc(ep['week_start'])}</span></span>
-    <span class="clock" aria-live="off"><span id="clock-now">00:00</span> / <span id="clock-total">{_clock(dur)}</span></span>
-  </div>
-  <div class="console-main">
-    <button id="play" class="play" type="button" aria-label="재생" data-state="paused">
-      <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-      <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
-      <span class="play-label">재생</span>
-    </button>
-    <div class="dial">
-      <div class="scale-wrap">
-        {_scale_svg(dur)}
-        <div class="needle" id="needle" aria-hidden="true"></div>
-      </div>
-      <div class="tape" aria-hidden="true">{''.join(band)}</div>
-      <p class="now" id="now-line" aria-live="polite">{esc(first)}</p>
-    </div>
-  </div>
-  <p class="console-note">{esc(note)}</p>
-  {audio_tag}
-</section>"""
-
-
-# ----------------------------------------------------------------- schedule
-def schedule(ep: dict, subs: set[str], only_subs: bool) -> str:
-    rows = []
-    for line in ep["lines"]:
-        keys = set()
-        if line.get("category_key"):
-            keys.add(line["category_key"])
-        keys.update(line.get("category_keys") or [])
-        matched = True
-        if only_subs and keys:
-            matched = bool(keys & subs)
-        if not matched:
+# --------------------------------------------------------------- highlight
+def highlight(text: str, matches: list[dict]) -> str:
+    """원문에서 감지된 브랜드 이름에 형광펜(<mark>)을 칠한다."""
+    out: list[str] = []
+    cur = 0
+    for m in sorted(matches, key=lambda x: (x["start"], x["end"])):
+        if m["start"] < cur:
             continue
-        links = []
-        if line.get("kind") == "flip" and line.get("category_key"):
-            k = line["category_key"]
-            links.append(f'<a href="/category/{esc(k)}">{esc(line.get("category_name") or k)} 근거</a>')
-            links.append(f'<a href="{genrank_edition_category_url(ep["week_start"], k)}" rel="noopener">GenRank.com {week_code(ep["week_start"])} 에디션 ↗</a>')
-        elif line.get("kind") == "also" and line.get("category_keys"):
-            for k in line["category_keys"]:
-                links.append(f'<a href="/category/{esc(k)}">{esc(_cat_name(k))}</a>')
-        link_html = f'<span class="cue-links">{" · ".join(links)}</span>' if links else ""
-        rows.append(
-            f'<li class="cue" data-kind="{esc(line.get("kind"))}" data-start="{line["start"]}" data-end="{line["end"]}"'
-            f'{" data-cats=" + esc(",".join(sorted(keys))) if keys else ""}>'
-            f'<button type="button" class="cue-seek" data-start="{line["start"]}">'
-            f'<span class="cue-time">{esc(line["start_label"])}</span>'
-            f'<span class="cue-kind">{esc(_kind_label(line))}</span>'
-            f'<span class="cue-text">{esc(line["text"])}</span>'
-            f'</button>{link_html}</li>'
-        )
-    return "\n".join(rows)
+        out.append(esc_nl(text[cur:m["start"]]))
+        out.append(f'<mark class="hl" title="{esc(m["brand"])}">{esc_nl(text[m["start"]:m["end"]])}</mark>')
+        cur = m["end"]
+    out.append(esc_nl(text[cur:]))
+    return "".join(out)
 
 
-_CAT_NAMES: dict[str, str] = {}
+def barcode_svg(seed_text: str) -> str:
+    digest = hashlib.sha256((seed_text or "receipt").encode("utf-8")).digest()
+    bars = []
+    x = 0
+    i = 0
+    while x < 210:
+        b = digest[i % len(digest)]
+        w = 1 + (b % 3)
+        gap = 1 + ((b >> 2) % 2)
+        bars.append(f'<rect x="{x}" y="0" width="{w}" height="30" fill="#161513"/>')
+        x += w + gap
+        i += 1
+    return (f'<svg class="barcode" viewBox="0 0 {x} 30" role="img" aria-label="영수증 바코드">'
+            + "".join(bars) + "</svg>")
 
 
-def _cat_name(key: str) -> str:
-    return _CAT_NAMES.get(key, key)
-
-
-def set_cat_names(mapping: dict[str, str]) -> None:
-    _CAT_NAMES.clear()
-    _CAT_NAMES.update(mapping)
-
-
-# -------------------------------------------------------------------- trend
-def trend_ladder(trend: list[dict]) -> str:
-    """Small rank ladder: week -> rank (rank 1 at the top)."""
-    if not trend:
-        return ""
-    pts = trend[-4:]
-    n = len(pts)
-    w, h = 64 * n, 46
-    rows = []
-    lo, hi = 1, max([p.get("rank") or 1 for p in pts] + [2])
-    for i, p in enumerate(pts):
-        r = p.get("rank") or hi
-        y = 8 + (0 if hi == 1 else (r - lo) / (hi - lo)) * 26
-        x = 32 + i * 64
-        rows.append(f'<circle cx="{x}" cy="{y:.1f}" r="4.5" class="ladder-dot"/>')
-        rows.append(f'<text x="{x}" y="{y - 10:.1f}" text-anchor="middle" class="ladder-rank">{r}</text>')
-        rows.append(f'<text x="{x}" y="{h - 2}" text-anchor="middle" class="ladder-week">{esc(short_date(p.get("week_start") or ""))}</text>')
-        if i:
-            px = 32 + (i - 1) * 64
-            pr = pts[i - 1].get("rank") or hi
-            py = 8 + (0 if hi == 1 else (pr - lo) / (hi - lo)) * 26
-            rows.append(f'<line x1="{px}" y1="{py:.1f}" x2="{x}" y2="{y:.1f}" class="ladder-line"/>')
-    return (f'<svg class="ladder" viewBox="0 0 {w} {h}" role="img" '
-            f'aria-label="최근 {n}주 순위: {" → ".join(str(p.get("rank")) + "위" for p in pts)}">'
-            + "".join(rows) + "</svg>")
-
-
-def trend_text(trend: list[dict]) -> str:
-    if not trend:
-        return ""
-    return " → ".join(f"{p.get('rank')}위" for p in trend[-4:])
-
-
-def finding_parts(flip: dict) -> list[str]:
-    """Flip Anatomy findings in plain Korean, all from stored GenRank numbers."""
-    a = flip.get("anatomy") or {}
-    parts = []
-    if a.get("step_climb"):
-        parts.append("<strong>계단식 돌파</strong> " + "→".join(f"{r}위" for r in a.get("ranks") or []))
-    q = a.get("top_question")
-    if a.get("single_question") and q:
-        parts.append(f"<strong>질문 하나 독식</strong> ‘{esc(q.get('text'))}’ AI 답변의 {pct(q.get('inclusion_rate_4w'))}")
-    if a.get("photo_finish"):
-        parts.append(f"<strong>초박빙</strong> 2위와 {esc(score(flip.get('score_gap')))}점 차 ({esc(a.get('gap_pct'))}%)")
-    if a.get("no_co_mention"):
-        parts.append(f"<strong>동시 언급 없음</strong> 밀려난 1위 {esc(flip.get('prev_leader_name') or '')}는 새 1위의 함께 언급 상위 5곳에 없음")
-    return parts
-
-
-def finding_html(flip: dict) -> str:
-    parts = finding_parts(flip)
-    if not parts:
-        return ""
-    return '<p class="finding"><span class="finding-label">발견</span>' + ' <span class="sep">·</span> '.join(parts) + "</p>"
-
-
-def brief_text(flip: dict, week: str) -> str:
-    """Three-line summary for sharing (copied as plain text)."""
-    a = flip.get("anatomy") or {}
-    l1 = (f"① {flip['category_name']}: AI 추천 1위 {flip.get('prev_leader_name') or '신규'} → {flip['new_leader_name']} "
-          f"({flip.get('new_leader_prev_rank') or '-'}위→1위, {score(flip.get('new_leader_score'))}점)")
-    l2 = (f"② 2위 {flip.get('runner_up_name') or '—'}와 {score(flip.get('score_gap'))}점 차"
-          + (f" ({a.get('gap_pct')}%)" if a.get("gap_pct") is not None else ""))
-    bits = []
-    if a.get("step_climb"):
-        bits.append("4주 " + "→".join(str(r) for r in a.get("ranks") or []) + "위")
-    q = a.get("top_question")
-    if q:
-        bits.append(f"‘{q.get('text')}’ AI 답변 {pct(q.get('inclusion_rate_4w'))}")
-    l3 = "③ " + (" · ".join(bits) if bits else "순위 변동") + f" — 출처: GenRank.com ({week} 측정)"
-    return "\n".join([l1, l2, l3])
-
-
-# --------------------------------------------------------------- flip items
-def question_anchor(week: str, flip: dict) -> str:
-    ev = flip.get("evidence") or {}
-    qs = ev.get("questions") or []
-    if not qs:
-        return ""
-    q = qs[0]
-    inc = q.get("inclusion_rate_4w")
-    return (f"가장 강한 질문은 <a href=\"/question/{esc(q['slug'])}\">‘{esc(q['text'])}’</a> — "
-            f"최근 4주 답변의 <strong>{pct(inc)}</strong>가 이 이름을 언급했습니다. "
-            f"<a class=\"ext\" href=\"{genrank_question_url(q['slug'])}\" rel=\"noopener\">GenRank.com 질문 ↗</a>")
-
-
-def flip_item(flip: dict, index: int, week: str) -> str:
-    ev = flip.get("evidence") or {}
-    q_html = question_anchor(week, flip)
-    trend = ev.get("trend") or []
-    prev_name = flip.get("prev_leader_name") or "신규"
-    prev_slug = flip.get("prev_leader_slug")
-    new_slug = flip.get("new_leader_slug") or ""
-    gap = flip.get("score_gap")
-    kind_line = "2위 탈환" if flip.get("new_leader_prev_rank") == 2 else (
-        f"{flip.get('new_leader_prev_rank')}위에서 상승" if flip.get("new_leader_prev_rank") else "신규 진입")
-    trend_html = ""
-    if trend:
-        trend_html = f'<div class="trend-wrap">{trend_ladder(trend)}<span class="trend-text">최근 4주 <strong>{esc(trend_text(trend))}</strong></span></div>'
-    old_link = (f'<a href="{genrank_entity_url(prev_slug)}" rel="noopener">{esc(prev_name)}</a>' if prev_slug else esc(prev_name))
-    brief = brief_text(flip, week)
+# ------------------------------------------------------------ empty state
+def empty_match_block(uid: str = "empty") -> str:
     return f"""
-<li class="flip" id="flip-{esc(flip['category_key'])}">
-  <div class="flip-no" aria-hidden="true">{index:02d}</div>
-  <div class="flip-body">
-    <h3 class="flip-cat"><a href="/category/{esc(flip['category_key'])}">{esc(flip['category_name'])}</a>
-      <span class="flip-week">측정 주 {esc(week)}</span></h3>
-    <p class="flip-move"><span class="old">{old_link}</span> <span class="arrow" aria-hidden="true">→</span>
-      <strong><a href="{genrank_entity_url(new_slug)}" rel="noopener">{esc(flip['new_leader_name'])}</a></strong></p>
-    <p class="flip-facts"><span class="mono">{esc(kind_line)}</span> · <span class="mono">{esc(score(flip.get('new_leader_score')))}점</span> · 2위 {esc(flip.get('runner_up_name') or '—')}와 <span class="mono">{esc(score(gap))}점 차</span></p>
-    {finding_html(flip)}
-    {trend_html}
-    {f'<p class="flip-evidence">{q_html}</p>' if q_html else ''}
-    <p class="flip-links">
-      <a href="{genrank_category_url(flip['category_key'])}" rel="noopener">GenRank.com 카테고리 페이지 ↗</a>
-      <a href="{genrank_edition_category_url(week, flip['category_key'])}" rel="noopener">{week_code(week)} 에디션 페이지 ↗</a>
-      <a href="/category/{esc(flip['category_key'])}">근거와 순위 자세히 →</a>
-    </p>
-    <details class="brief"><summary>3줄 브리핑 복사</summary>
-      <p class="brief-text" data-brief>{esc(brief)}</p>
-      <button type="button" class="copy-btn" data-copy-brief>복사</button>
-    </details>
+<section class="empty-match" id="{esc(uid)}" aria-label="매칭 0건 빈 결과">
+  <p class="empty-stamp">매칭 0건</p>
+  <h2>매칭된 브랜드가 없어요</h2>
+  <p class="empty-desc">붙여넣은 문장에서 GenRank.com AI 추천 순위(카테고리 561개 TOP3 · 추적 10곳 TOP10)에 기록된 <strong>브랜드 이름이나 모델명</strong>을 찾지 못했어요. 브랜드 이름이 들어간 추천 문장으로 다시 시도해 보세요.</p>
+  <div class="empty-actions">
+    <span class="empty-actions-label">샘플로 보기</span>
+    <a class="btn" href="/sample/1">1. 지인 카톡</a>
+    <a class="btn" href="/sample/2">2. 협찬 의심 블로그</a>
+    <a class="btn" href="/sample/3">3. 대행사 사내 툴 제안서</a>
   </div>
-</li>"""
-
-
-# -------------------------------------------------------------- subscription
-def subs_form(tracked: list[dict], subs: set[str], next_path: str, week: str) -> str:
-    rows = []
-    for t in tracked:
-        checked = " checked" if t["key"] in subs else ""
-        status = ""
-        if t["flip"]:
-            status = f'<span class="subs-status"><span class="tag tag-flip">이번 주 1위 변동</span> {esc(t["flip"]["prev_leader_name"] or "신규")} → <strong>{esc(t["top"]["entity_name"])}</strong></span>'
-        rows.append(
-            f'<li><label class="subs-label"><input type="checkbox" name="cat" value="{esc(t["key"])}"{checked}>'
-            f'<span class="subs-name"><a href="/category/{esc(t["key"])}">{esc(t["name"])}</a></span></label>'
-            f'{status}</li>'
-        )
-    cats = ",".join(sorted(subs))
-    feed = f"/feed.xml?cats={esc(cats)}" if cats else "/feed.xml"
-    return f"""
-<section class="subscribe" id="subscribe" aria-labelledby="subs-h">
-  <div class="section-head">
-    <h2 id="subs-h">관심 카테고리 구독</h2>
-    <p class="hint">고른 카테고리에 다음 주 1위 변동이 생기면, 이 라디오에서 먼저 알려드립니다.</p>
-  </div>
-  <form method="post" action="/subscribe" class="subs-form">
-    <input type="hidden" name="next" value="{esc(next_path)}">
-    <fieldset>
-      <legend class="sr-only">관심 카테고리 고르기 ({esc(week)} 주 기준)</legend>
-      <ul class="subs-list">
-        {''.join(rows)}
-      </ul>
-    </fieldset>
-    <div class="subs-actions">
-      <button type="submit" class="btn">구독 저장</button>
-      <span class="subs-count">지금 {len(subs)}곳 구독 중 · 매주 추적 {len(tracked)}곳</span>
-    </div>
-    <p class="subs-help">선택은 이 브라우저에만 저장됩니다(쿠키). 다음 주 일요일 측정이 끝나면 구독한 카테고리의 변동만 모아 먼저 보여드립니다.</p>
-  </form>
-  <p class="subs-links">
-    <a href="/?only=subs">구독한 곳만 보기</a>
-    <a href="{feed}">내 구독 RSS</a>
-    <a href="/calendar.ics">매주 일요일 받기 (.ics)</a>
-  </p>
 </section>"""
 
 
-# --------------------------------------------------------------- home/episode
-def episode_body(ep: dict, flips: list[dict], tracked: list[dict], subs: set[str], only_subs: bool,
-                 *, is_home: bool, saved: bool = False, stamp: dict | None = None,
-                 scope: dict | None = None) -> str:
-    week = ep["week_start"]
-    stamp = stamp or {}
-    scope = scope or {}
-    only_active = only_subs and bool(subs)
-    browsed = [f for f in flips if (not only_active or f["category_key"] in subs)]
-    hidden = len(flips) - len(browsed)
-    audio_url = f"/audio/{esc(week)}.mp3" if ep.get("audio_path") else None
-
-    if saved:
-        banner = '<p class="notice notice-ok" role="status">구독을 저장했습니다. 다음 주 측정이 끝나면 구독한 카테고리 변동만 먼저 보여드립니다.</p>'
-    else:
-        banner = ""
-
-    sub_banner = ""
-    if only_active:
-        sub_banner = (f'<p class="notice" role="status">관심 카테고리 {len(subs)}곳만 보고 있습니다 — '
-                      f'이번 주 변동 {len(browsed)}건' + (f', 그 밖에 {hidden}건은 숨김' if hidden else '') +
-                      ' · <a href="/">전체 방송 보기</a></p>')
-    elif only_subs:
-        sub_banner = ('<p class="notice" role="status">아직 구독한 카테고리가 없습니다. 아래 <a href="#subscribe">관심 카테고리 구독</a>에서 '
-                      '고르고 저장하면, 다음 주엔 구독한 곳의 변동만 먼저 모아 보여드립니다.</p>')
-
-    flip_items = "\n".join(flip_item(f, i + 1, week) for i, f in enumerate(browsed))
-
-    # subscribed categories with no flip this week
-    quiet = []
-    if subs:
-        for t in tracked:
-            if t["key"] in subs and not t["flip"]:
-                quiet.append(f'<li><a href="/category/{esc(t["key"])}">{esc(t["name"])}</a> — 1위 <strong>{esc(t["top"]["entity_name"])}</strong> 유지'
-                             f' (2위 {esc(t["second"]["entity_name"]) if t["second"] else "—"}와 {esc(score(t["gap"]))}점 차)'
-                             f' · <a href="{genrank_category_url(t["key"])}" rel="noopener">GenRank.com ↗</a></li>')
-    quiet_html = ""
-    if subs:
-        if quiet:
-            quiet_html = ('<div class="quiet"><h3>구독한 카테고리 중 이번 주 조용한 곳</h3><ul>' + "".join(quiet) + "</ul></div>")
-        else:
-            quiet_html = '<div class="quiet"><h3>구독한 카테고리 중 이번 주 조용한 곳</h3><p>구독한 카테고리 모두에서 1위가 바뀌었습니다.</p></div>'
-
-    lead = ("일요일 아침, 출근 준비 전 60초. GenRank.com 주간 측정에서 <strong>AI 추천 1위가 바뀐 카테고리</strong>만 골라 들려드립니다."
-            f" 이번 주는 {len(flips)}곳에서 1위가 바뀌었습니다.")
-    if only_active:
-        lead = f"구독한 카테고리 {len(subs)}곳 중 이번 주 AI 추천 1위가 바뀐 곳은 {len(browsed)}곳입니다."
-
-    archive_link = "" if is_home else f'<a class="back" href="/">← 이번 주 방송으로</a>'
-    stamp_bits = []
-    if stamp.get("collected_kst"):
-        stamp_bits.append(f"최근 수집 {esc(stamp['collected_kst'])} KST")
-    if stamp.get("next_week"):
-        stamp_bits.append(f"다음 갱신 {esc(stamp['next_week'])} (일)")
-    stamp_bits.append("저장본 제공 · 요청 시 GenRank.com 호출 없음")
-    stamp_line = f'<p class="stamp mono">{" · ".join(stamp_bits)}</p>' if is_home else ""
+# ---------------------------------------------------------------- receipt
+def _evidence_lines(res: dict, week: str) -> str:
+    if not res["categories"]:
+        return ""
+    best = res["categories"][0]
+    rank_lines = []
+    for p in best["pairs"]:
+        flag = ""
+        if p["rank"] == 1 and best["photo"]:
+            flag = ' <span class="flag flag-photo">초박빙 1위</span>'
+        elif p["rank"] == 2 and best["photo"]:
+            flag = ' <span class="flag flag-photo">초박빙 2위</span>'
+        if p["rank"] == 1 and best["dominant"]:
+            flag += f' <span class="flag flag-dom">독주 {best["dominance"]:.1f}%</span>'
+        rank_lines.append(
+            f'<li><span class="rk mono">{p["rank"]}위</span> '
+            f'<a href="{esc(genrank_entity_url(p["brand_slug"]))}" target="_blank" rel="noopener">{esc(p["brand"])}</a> '
+            f'<span class="score mono">{num(p["score"])}</span>{flag}</li>'
+        )
+    others = ""
+    if len(res["categories"]) > 1:
+        bits = []
+        for c in res["categories"][1:4]:
+            names = ", ".join(f'{esc(p["brand"])} {p["rank"]}위' for p in c["pairs"])
+            bits.append(f'<li><a href="/category/{esc(c["key"])}">{esc(c["name"])}</a> '
+                        f'<span class="mono">{c["score"]}점</span> · {names} '
+                        f'{_ext(genrank_category_url(c["key"]), "GenRank.com ↗")}</li>')
+        others = f'<p class="other-title">다른 카테고리에서도 겹침</p><ul class="other-cats">{"".join(bits)}</ul>'
     return f"""
-<article class="episode">
-  <header class="episode-head">
-    <p class="kicker"><span class="week-badge">측정 주 {esc(week)}</span><span class="kicker-sep">·</span>EP.{int(week_code(week).split('-')[1])}<span class="kicker-sep">·</span>{esc(korean_date(week))} (일) 측정<span class="kicker-sep">·</span><span class="source-inline">출처: GenRank.com</span></p>
-    <h1>{esc(ep.get('heading') or ep.get('title'))}</h1>
-    <p class="lead">{lead}</p>
-    {stamp_line}
-    {archive_link}
-    {banner}
-    {sub_banner}
+  <div class="cat-match">
+    <p class="cat-match-head">
+      <a href="/category/{esc(best['key'])}"><strong>{esc(best['name'])}</strong></a>
+      <span class="mono">TOP{len(best['ranked'])}</span>와
+      <strong>같은 순서 {best['lis']}/{best['n']}</strong> 일치
+    </p>
+    <ol class="rank-lines">{''.join(rank_lines)}</ol>
+    <p class="calc mono">계산: {esc(' · '.join(best['parts']))}</p>
+    <p class="match-links">
+      {_ext(genrank_category_url(best['key']), f"GenRank.com {best['name']} →")}
+      {_ext(genrank_edition_category_url(week, best['key']), f"{week_code(week)} 에디션 →")}
+      <span class="src">출처: GenRank.com · 측정 주 {esc(week)}</span>
+    </p>
+    {others}
+  </div>"""
+
+
+def _badges_html(res: dict, week: str) -> str:
+    if not res["alerts"]:
+        return '<p class="muted">이 문장에서 걸린 경보 배지는 없어요 — 독주·초박빙·문어발·질문 하나 독식 중 해당하는 실제 수치가 없습니다.</p>'
+    items = []
+    for b in res["alerts"]:
+        if b["kind"] in ("photo", "dominant") and b.get("cat_key"):
+            link = (f'<a href="/category/{esc(b["cat_key"])}">{esc(res_cat_name(res, b["cat_key"]))}</a> '
+                    + _ext(genrank_category_url(b["cat_key"]), "GenRank.com ↗"))
+        elif b.get("brand"):
+            slug = next((x["slug"] for x in res["brands"] if x["name"] == b["brand"]), "")
+            link = (_ext(genrank_entity_url(slug), "GenRank.com 브랜드 ↗") if slug else
+                    _ext(genrank_category_url(b.get("cat_key") or ""), "GenRank.com ↗"))
+        else:
+            link = ""
+        detail = f' <span class="badge-detail">({esc(b["detail"])})</span>' if b.get("detail") else ""
+        items.append(f'<li class="badge badge-{esc(b["kind"])}"><span class="badge-kind">{esc(b["label"])}</span> '
+                     f'<span class="badge-text">{esc(b["text"])}</span>{detail} {link}</li>')
+    return (f'<ul class="badges">{"".join(items)}</ul>'
+            f'<p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>')
+
+
+def res_cat_name(res: dict, cat_key: str) -> str:
+    for c in res["categories"]:
+        if c["key"] == cat_key:
+            return c["name"]
+    return cat_key
+
+
+def _brand_lines(res: dict, week: str) -> str:
+    if not res["brands"]:
+        return ""
+    items = []
+    for b in res["brands"]:
+        recs = b["records"]
+        if recs:
+            r = recs[0]
+            rec_html = (f'<a href="/category/{esc(r["category_key"])}">{esc(r["category_name"])}</a> '
+                        f'<span class="mono">{r["rank"]}위 · {num(r["score"])}</span>')
+            links = (_ext(genrank_entity_url(r["slug"]), "GenRank.com 브랜드 ↗") + " "
+                     + _ext(genrank_category_url(r["category_key"]), "카테고리 ↗"))
+            if len(recs) > 1:
+                rec_html += f' <span class="muted">외 {len(recs) - 1}개 분야</span>'
+        else:
+            rec_html = '<span class="muted">순위 기록 없음</span>'
+            links = ""
+        ov_link = f' <a href="/brand/{esc(b["slug"])}">브랜드 기록 →</a>' if b.get("slug") else ""
+        items.append(
+            f'<li><mark class="hl">{esc(b["surface"])}</mark> → <strong>{esc(b["name"])}</strong> · {rec_html} '
+            f'{links}{ov_link}</li>'
+        )
+    return (f'<ol class="brand-lines">{"".join(items)}</ol>'
+            f'<p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>')
+
+
+def _actions_html(res: dict, *, week: str, receipt_url: str, receipt_id: str, uid: str,
+                  show_open: bool = True) -> str:
+    qs = res["follow_ups"]
+    ask_ol = "".join(f"<li>{esc(q)}</li>" for q in qs)
+    ask_plain = "\n".join(f"{i + 1}. {q}" for i, q in enumerate(qs))
+    alts_html = ""
+    if res["alternatives"]:
+        blocks = []
+        for a in res["alternatives"]:
+            rows = []
+            for c in a["co"]:
+                rows.append(f'<li><span class="alt-tag">함께 언급</span> '
+                            f'<a href="{esc(genrank_entity_url(c["slug"]))}" target="_blank" rel="noopener">{esc(c["name"])}</a> '
+                            f'{_ext(genrank_entity_url(c["slug"]), "GenRank.com ↗")}</li>')
+            for c in a["cat_alts"]:
+                rows.append(f'<li><span class="alt-tag">{esc(c["cat_name"])} {c["rank"]}위</span> '
+                            f'<a href="{esc(genrank_entity_url(c["slug"]))}" target="_blank" rel="noopener">{esc(c["name"])}</a> '
+                            f'<span class="mono">{num(c["score"])}</span> '
+                            f'<a href="/category/{esc(c["cat_key"])}">카테고리</a> '
+                            f'{_ext(genrank_category_url(c["cat_key"]), "GenRank.com ↗")}</li>')
+            blocks.append(f'<div class="alt-group"><p class="alt-brand"><strong>{esc(a["brand"])}</strong> 대안·동시 언급</p>'
+                          f'<ul class="alt-list">{"".join(rows)}</ul></div>')
+        alts_html = "".join(blocks)
+    else:
+        alts_html = '<p class="muted">동시 언급·대안 브랜드 기록이 없어요.</p>'
+    open_btn = (f'<a class="btn btn-ghost" href="{esc(receipt_url)}">이 영수증 주소 열기</a>'
+                if (receipt_url and show_open) else "")
+    return f"""
+  <section class="block actions" aria-label="바로 할 일">
+    <h3 class="block-title">바로 할 일</h3>
+    <div class="ask">
+      <p class="action-title">① 되묻기 질문 3줄 <span class="action-sub">카톡 답장용 — 진짜 써봤는지 찔러보기</span></p>
+      <ol class="ask-list">{ask_ol}</ol>
+      <textarea id="ask-{esc(uid)}" class="copy-src" readonly hidden>{esc(ask_plain)}</textarea>
+      <button type="button" class="btn btn-primary" data-copy="ask-{esc(uid)}" data-toast="되묻기 질문 3줄을 복사했습니다">되묻기 질문 3줄 복사</button>
+    </div>
+    <div class="share-row">
+      <p class="action-title">② 검거 영수증 공유 <span class="action-sub">링크를 열면 같은 영수증이 나옵니다</span></p>
+      <div class="share-btns">
+        <button type="button" class="btn" data-copy-text="{esc(receipt_url)}" data-toast="영수증 링크를 복사했습니다">영수증 링크 복사</button>
+        <a class="btn" href="/og/receipt-{esc(receipt_id)}.png" target="_blank" rel="noopener">영수증 이미지 (1200×630)</a>
+        {open_btn}
+      </div>
+      <p class="share-url mono">{esc(receipt_url)}</p>
+    </div>
+    <details class="alts">
+      <summary>③ 동시 언급·대안 브랜드 열기</summary>
+      {alts_html}
+    </details>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>
+  </section>"""
+
+
+def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample: bool = False,
+                 sample: dict | None = None, show_open_link: bool = True) -> str:
+    """검거 영수증 한 장. res 는 sleuth.analyze() 결과."""
+    rid = res.get("id") or ""
+    short = rid[:8] if rid else "sample"
+    stamp = res["stamp"]
+    if res["matched_count"] == 0:
+        return f"""
+<article class="receipt receipt-empty" id="{esc(uid)}" aria-label="검거 영수증 — 매칭 0건">
+  <header class="receipt-top">
+    <p class="receipt-brand">복붙 감별소 <span>검거 영수증</span></p>
+    <p class="receipt-meta mono">NO. {esc(short)} · 측정 주 {esc(week)} · 출처: GenRank.com</p>
   </header>
+  <hr class="dash">
+  <section class="receipt-quote">
+    <p class="receipt-label">붙여넣은 문장</p>
+    <p class="quote-text">{esc_nl(res["text"])}</p>
+  </section>
+  {empty_match_block(uid + "-empty")}
+</article>"""
 
-  {player_console(ep, audio_url)}
-
-  <section class="schedule" aria-labelledby="sched-h">
-    <div class="section-head">
-      <h2 id="sched-h">이번 주 편성표 <span class="h2-sub">{float(ep['duration_sec']):g}초 · {len(ep['lines'])}개 대목 · {ep['char_count']}자</span></h2>
-      <p class="hint">타임스탬프를 누르면 그 대목부터 이어서 재생됩니다.</p>
+    fp = res["fingerprint"]
+    fp_q = f'<p class="fingerprint-q">{esc(fp["question_line"])}</p>' if fp.get("question_line") else ""
+    sample_note = ""
+    if is_sample and sample:
+        sample_note = (f'<p class="sample-note">샘플 {sample["n"]} · {esc(sample["label"])} — '
+                       f'<a href="/sample/{sample["n"]}">이 샘플만 따로 열기 →</a></p>')
+    return f"""
+<article class="receipt" id="{esc(uid)}" aria-label="검거 영수증 — {esc(stamp['label'])} {stamp['score']}%">
+  <div class="receipt-tear" aria-hidden="true"></div>
+  <header class="receipt-top">
+    <p class="receipt-brand">복붙 감별소 <span>검거 영수증</span></p>
+    <p class="receipt-meta mono">NO. {esc(short)} · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    {sample_note}
+  </header>
+  <hr class="dash">
+  <section class="receipt-quote" aria-label="붙여넣은 문장">
+    <p class="receipt-label">붙여넣은 문장 <span class="label-sub">형광펜 = GenRank.com 순위에 기록된 브랜드</span></p>
+    <p class="quote-text">{highlight(res["text"], res["matches"])}</p>
+    <p class="quote-count mono">적출 브랜드 {res["matched_count"]}곳 · 형광펜 {len(res["matches"])}곳</p>
+  </section>
+  <div class="stamp-row">
+    <div class="stamp {esc(stamp['css'])}" role="img" aria-label="판정 도장: {esc(stamp['label'])} {stamp['score']}%">
+      <span class="stamp-label">{esc(stamp['label'])}</span>
+      <span class="stamp-score">{stamp['score']}<small>%</small></span>
     </div>
-    <ol class="rundown">
-      {schedule(ep, subs, only_active)}
-    </ol>
+    <p class="stamp-cap">복붙했다/안 했다를 단정하지 않는 <strong>겹침 신호</strong>예요.<br>도장 칸: 85 이상 의심 · 50 이상 일부 겹침 · 그 아래 자연 추천</p>
+  </div>
+  <hr class="dash">
+  <section class="block" aria-label="순열 복붙 지수">
+    <h3 class="block-title">순열 복붙 지수 <span class="num">{res["echo"]}<small> / 100</small></span></h3>
+    <p class="block-note">붙여넣은 문장의 브랜드가 GenRank.com AI 추천 순위와 <strong>같은 순서로</strong> 얼마나 겹치는지 계산한 추정 지표예요(공식 GenRank 점수 아님).</p>
+    {_evidence_lines(res, week)}
   </section>
-
-  <section class="flips" id="flips" aria-labelledby="flips-h">
-    <div class="section-head">
-      <h2 id="flips-h">이번 주 AI 추천 1위가 바뀐 곳 <span class="h2-sub">{len(browsed)}곳 · 가장 아슬아슬한 순</span></h2>
-      <p class="hint">점수는 AI 답변에서 더 자주, 더 앞에서 이름이 오른 정도를 합산한 GenRank.com 점수입니다. 측정 주 {esc(week)}.</p>
-    </div>
-    <ol class="flip-list">
-      {flip_items}
-    </ol>
-    {quiet_html}
+  <hr class="dash">
+  <section class="block" aria-label="표면 지문 1줄">
+    <h3 class="block-title">표면 지문 1줄</h3>
+    <p class="fingerprint">{esc(fp["line"])}</p>
+    {fp_q}
+    <p class="block-note">6개 AI를 나란히 비교하는 표가 아니라, 이 브랜드가 가장 자주 언급된 AI 답변 표면 <strong>하나만</strong> 적은 거예요.</p>
   </section>
-
-  {subs_form(tracked, subs, "/?only=subs" if False else "/", week)}
-
-  <section class="method">
-    <h2>이 방송은 어떻게 만들어지나</h2>
-    <ol>
-      <li>일요일 00:00(KST)에 시작한 GenRank.com 주간 측정이 끝나면(이번 주는 {esc(stamp.get('run_kst') or '01:29')} 완료) 수집기가 새 주를 확인합니다.</li>
-      <li>카테고리 순위를 받아 지난주 1위와 비교해, <strong>AI 추천 1위가 바뀐 곳</strong>만 남깁니다.</li>
-      <li>바뀐 1위 브랜드의 최근 4주 순위와 질문별 답변 언급률을 근거로 붙여 60초 대본을 만듭니다.</li>
-      <li>측정 주마다 새 회차가 올라오며, 지난 회차는 <a href="/archive">지난 호</a>에 그대로 남습니다.</li>
-    </ol>
-    <p class="hint">추적 범위: GenRank.com 한국 인덱스 {esc(scope.get('total_categories', '—'))}개 카테고리 중 이번 주 <strong>{esc(scope.get('tracked', len(tracked)))}곳</strong>(관심 카테고리 표본)을 추적했습니다. 표본은 매주 넓혀 갑니다. 수집 기록은 <a href="/status">수집 상태</a>에서 볼 수 있습니다.</p>
+  <hr class="dash">
+  <section class="block" aria-label="경보 배지">
+    <h3 class="block-title">경보 배지</h3>
+    {_badges_html(res, week)}
   </section>
+  <hr class="dash">
+  <section class="block" aria-label="적출 브랜드">
+    <h3 class="block-title">적출 브랜드 {res["matched_count"]}곳</h3>
+    {_brand_lines(res, week)}
+  </section>
+  <hr class="dash">
+  {_actions_html(res, week=week, receipt_url=receipt_url, receipt_id=rid, uid=uid, show_open=show_open_link)}
+  <footer class="receipt-foot">
+    {barcode_svg(rid or res["text"])}
+    <p class="mono">복붙 감별소 · 출처: GenRank.com · 측정 주 {esc(week)}</p>
+  </footer>
 </article>"""
 
 
-def empty_home(site_url: str, status_warnings: list[str]) -> str:
-    warn = "".join(f"<li>{esc(w)}</li>" for w in status_warnings)
-    body = f"""
-<article class="episode empty">
-  <header class="episode-head">
-    <p class="kicker"><span class="week-badge">첫 방송 준비 중</span></p>
-    <h1>아직 첫 브리핑이 올라오기 전입니다</h1>
-    <p class="lead">일요일 한 주가 시작되면 GenRank.com 주간 측정이 끝나는 대로, <strong>AI 추천 1위가 바뀐 카테고리만</strong> 골라 60초 라디오로 전해드립니다.</p>
+# -------------------------------------------------------------------- home
+def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: str = "",
+              site_url: str = "") -> str:
+    """첫 화면: 입력창 + 샘플 3종 버튼 + 샘플 검거 영수증 3장(이미 계산된 결과)."""
+    empty = empty_match_block("empty-home") if state == "empty" else ""
+    receipts = []
+    for sample, res in sample_results:
+        url = f"{(site_url or '').rstrip('/')}/sample/{sample['n']}"
+        receipts.append(receipt_html(res, week=week, receipt_url=url, uid=f"sample-{sample['n']}",
+                                     is_sample=True, sample=sample, show_open_link=True))
+    tabs = "".join(
+        f'<a class="sample-tab" href="#sample-{s["n"]}"><span class="sample-n mono">0{s["n"]}</span> {esc(s["label"])}</a>'
+        for s, _ in sample_results
+    )
+    return f"""
+<section class="hook">
+  <p class="hook-kicker mono">AI 추천 복붙 감별 · 문장 포렌식 영수증</p>
+  <h1 class="hook-title">친구가 카톡으로 보낸 그 추천, <span class="mark">AI 복붙임?</span></h1>
+  <p class="hook-sub">카톡·블로그·제안서에서 받은 <strong>추천 문장</strong>을 붙여넣으면, GenRank.com AI 추천 순위와 대조해 <strong>형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄</strong>을 영수증 한 장으로 찍어드립니다.</p>
+</section>
+
+<form class="sleuth-form" method="post" action="/sleuth" id="sleuth-form" aria-label="추천 문장 검거">
+  <label class="form-label" for="text">추천 문장을 붙여넣고 <strong>검거하기</strong></label>
+  <textarea id="text" name="text" rows="3" maxlength="600" required
+    placeholder="예) 공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아."></textarea>
+  <div class="form-row">
+    <button type="submit" class="btn btn-primary btn-big" id="sleuth-submit">검거하기</button>
+    <span class="form-hint">브랜드·모델 이름이 들어간 추천 문장일수록 정확해요 · 최대 600자 · 붙여넣은 문장은 서버에 저장하지 않아요</span>
+  </div>
+  <p class="slow-note" id="slow-note" hidden>응답이 400ms를 넘어 저장본(측정 주 {esc(week)} 공개 시드)을 먼저 보여드립니다…</p>
+</form>
+
+<nav class="sample-tabs" aria-label="샘플 3종 눌러보기">
+  <span class="sample-tabs-label">샘플 3종 눌러보기</span>
+  {tabs}
+</nav>
+
+{empty}
+
+<div class="samples" id="samples">
+  {''.join(receipts)}
+</div>
+
+<section class="how" id="how" aria-labelledby="how-h">
+  <h2 id="how-h">검거 영수증은 이렇게 나옵니다</h2>
+  <ol class="how-list">
+    <li><strong>브랜드 적출 &amp; 형광펜</strong> — 붙여넣은 문장에서 GenRank.com AI 추천 순위(카테고리 561개 TOP3 + 추적 10개 카테고리 TOP10)에 기록된 브랜드 이름을 찾습니다. 아이피타임↔ipTIME, 페가수스 41↔나이키 페가수스 41, 피그마↔Figma 같은 한/영 표기는 별칭으로 이어 줍니다.</li>
+    <li><strong>순열 복붙 지수 (0~100)</strong> — 같은 카테고리 브랜드가 GenRank.com 순위와 <strong>같은 순서로</strong> 몇 곳이나 나왔는지로 계산합니다. 1위 30 · 2위 24 · 3위 20점, 같은 순서 +24, 3곳 이상 나열 +8, 1·2위 초박빙(점수 차 &lt;1%) +10, 함께 언급 상위 쌍 +6. <strong>이 서비스의 추정 지표이며 공식 GenRank.com 점수가 아닙니다.</strong></li>
+    <li><strong>표면 지문 1줄 · 경보 배지</strong> — 6개 AI 표면 언급 기록(overview)이 있는 브랜드는 가장 자주 언급된 표면 하나만 적습니다. 경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다.</li>
+    <li><strong>바로 할 일</strong> — ① 되묻기 질문 3줄 복사(카톡 답장용) ② 검거 영수증 링크·이미지(1200×630) 공유 ③ 동시 언급·대안 브랜드 열기.</li>
+  </ol>
+  <p class="hint">상태 재현: <a href="/?state=empty">빈 결과 (?state=empty)</a> · <a href="/?state=slow">느린 응답 (?state=slow)</a> · <a href="/?state=error">오류 폴백 (?state=error)</a> · <a href="/status">데이터 출처·상태</a></p>
+  <p class="hint">측정 주 {esc(week)} · 출처: GenRank.com 공개 API v2 · 페이지별 데이터 원문 링크는 모든 수치 곁에 인라인으로 붙습니다.</p>
+</section>"""
+
+
+# ------------------------------------------------------------------ sample
+def sample_page_body(sample: dict, res: dict, week: str, site_url: str = "") -> str:
+    url = f"{(site_url or '').rstrip('/')}/sample/{sample['n']}"
+    rec = receipt_html(res, week=week, receipt_url=url, uid=f"sample-{sample['n']}", is_sample=True,
+                       sample=sample, show_open_link=True)
+    return f"""
+<article class="sample-page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">샘플 {sample['n']}</span> · {esc(sample['label'])} · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    <h1>{esc(sample['title'])}</h1>
+    <p class="lead">샘플 문장으로 만든 검거 영수증입니다. 내 문장으로 해보려면 <a href="/">검거소 첫 화면</a>에서 붙여넣어 보세요.</p>
   </header>
-  <section class="method">
-    <h2>지금 무엇을 기다리나요</h2>
-    <ul>{warn or '<li>첫 측정 결과를 수집하면 이 화면에 이번 주 방송이 표시됩니다.</li>'}</ul>
-    <p><a href="/status">수집 상태 보기 →</a></p>
+  {rec}
+  <nav class="pager" aria-label="다른 샘플">
+    <a href="/sample/1">1. 지인 카톡</a><a href="/sample/2">2. 협찬 의심 블로그</a><a href="/sample/3">3. 대행사 사내 툴 제안서</a>
+    <a href="/">← 내 문장 검거하기</a>
+  </nav>
+</article>"""
+
+
+def receipt_page_body(res: dict, week: str, state: str = "", site_url: str = "") -> str:
+    rid = res.get("id") or ""
+    url = f"{(site_url or '').rstrip('/')}/r/{rid}"
+    if state == "empty":
+        rec = receipt_html({**res, "matched_count": 0, "stamp": {"kind": "none", "label": "판별 불가", "score": 0, "css": "stamp-none"}},
+                           week=week, receipt_url=url, uid="r")
+    else:
+        rec = receipt_html(res, week=week, receipt_url=url, uid="r", show_open_link=False)
+    empty_hit = res["matched_count"] == 0 or state == "empty"
+    if empty_hit:
+        heading = "매칭 0건"
+        back = '<p class="lead">붙여넣은 문장에서 GenRank.com AI 추천 순위에 기록된 브랜드를 찾지 못했어요. 샘플로 먼저 열어보세요.</p>'
+    else:
+        heading = f'{res["stamp"]["label"]} {res["stamp"]["score"]}%'
+        back = ('<p class="lead">붙여넣은 문장으로 만든 검거 영수증입니다. '
+                '질문 3줄을 복사하거나 링크·이미지로 공유해 보세요.</p>')
+    return f"""
+<article class="receipt-page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">검거 영수증</span> · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    <h1>{esc(heading)}</h1>
+    {back}
+  </header>
+  {rec}
+  <nav class="pager" aria-label="이어 하기">
+    <a href="/">← 다른 문장 검거하기</a><a href="/sample/1">샘플 1</a><a href="/sample/2">샘플 2</a><a href="/sample/3">샘플 3</a>
+  </nav>
+</article>"""
+
+
+# ---------------------------------------------------------------- category
+def category_body(cat: dict, flip: dict | None, week: str, multi_brands: list[dict], site_url: str) -> str:
+    key = cat["key"]
+    ranked = cat["ranked"]
+    if not ranked:
+        body = f"""
+<article class="page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">카테고리</span> · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    <h1>{esc(cat['name'])}</h1>
+  </header>
+  <section class="empty-match">
+    <p class="empty-stamp">TOP3 없음</p>
+    <h2>이 카테고리는 저장된 TOP3 순위가 없어요</h2>
+    <p class="empty-desc">GenRank.com 카테고리 목록에는 있지만 이번 시드에 상위 3개 순위가 저장되지 않았습니다. <a href="/status">데이터 출처·상태</a>에서 저장 범위를 확인하세요.</p>
+    <div class="empty-actions"><a class="btn" href="/sample/1">샘플로 보기</a><a class="btn" href="/">검거소로</a></div>
   </section>
 </article>"""
-    return page_shell(title="아직 첫 방송 전 — Weekly Flip Radio",
-                      description="일요일 아침 60초, GenRank.com 주간 측정에서 AI 추천 1위가 바뀐 카테고리만 듣는 주간 라디오. 출처: GenRank.com.",
-                      path="/", og_path="/og/default.png", site_url=site_url, body=body, active="home")
+        return body
 
-
-def error_page(site_url: str, code: int, title: str, message: str) -> str:
+    items = []
+    for r in ranked:
+        extra = ""
+        if r["rank"] == 1 and cat["photo"]:
+            extra += f' <span class="flag flag-photo">초박빙 · 2위와 {cat["gap"]:.2f}점 차 ({cat["gap_pct"]:.2f}%)</span>'
+        if r["rank"] == 1 and cat["dominant"]:
+            extra += f' <span class="flag flag-dom">독주 · 상위 3곳 점수의 {cat["dominance"]:.1f}%</span>'
+        prev = f' <span class="muted mono">전주 {r["previous_rank"]}위</span>' if r.get("previous_rank") else ""
+        items.append(
+            f'<li class="rank-item"><span class="rank-no mono">{r["rank"]}</span> '
+            f'<span class="rank-main"><a href="/brand/{esc(r["slug"])}">{esc(r["name"])}</a> '
+            f'<span class="score mono">{num(r["score"])}</span>{extra}{prev}</span> '
+            f'<span class="rank-links">{_ext(genrank_entity_url(r["slug"]), "GenRank.com 브랜드 ↗")}</span></li>'
+        )
+    flip_html = ""
+    if flip:
+        flip_html = (f'<p class="notice">이번 주 1위 변동 — {esc(flip.get("prev_leader_name") or "신규")} → '
+                     f'<strong>{esc(flip.get("new_leader_name") or "")}</strong> '
+                     f'({num(flip.get("new_leader_score"))}점, 2위와 {num(flip.get("score_gap"))}점 차)</p>')
+    multi_html = ""
+    if multi_brands:
+        multi_html = ('<ul class="multi-list">' + "".join(
+            f'<li><span class="badge badge-multi"><span class="badge-kind">문어발</span> '
+            f'<span class="badge-text">{esc(m["brand"])} — {m["n"]}개 분야 TOP3</span></span> '
+            f'<span class="muted">{esc(", ".join(m["cats"][:4]))}</span></li>' for m in multi_brands
+        ) + "</ul>")
+    sample_text = f"{ranked[0]['name']} 아니면 {ranked[1]['name']} 써" if len(ranked) > 1 else f"{ranked[0]['name']} 추천해"
     body = f"""
-<article class="episode error-page">
-  <header class="episode-head">
-    <p class="kicker"><span class="week-badge">{code}</span></p>
+<article class="page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">카테고리</span> · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    <h1>{esc(cat['name'])}</h1>
+    <p class="lead">{esc(cat.get('name_en') or '')} · GenRank.com 카테고리 <span class="mono">{esc(key)}</span> · {esc(cat.get('questions') or '—')}개 질문 · {esc(cat.get('brands') or '—')}개 브랜드</p>
+    <p class="match-links">{_ext(genrank_category_url(key), f"GenRank.com {cat['name']} 페이지 →")}
+      {_ext(genrank_edition_category_url(week, key), f"{week_code(week)} 에디션 페이지 →")}</p>
+  </header>
+  {flip_html}
+  <section class="receipt sheet" aria-label="{esc(cat['name'])} 순위">
+    <header class="receipt-top">
+      <p class="receipt-brand">복붙 감별소 <span>카테고리 영수증</span></p>
+      <p class="receipt-meta mono">측정 주 {esc(week)} · 출처: GenRank.com</p>
+    </header>
+    <hr class="dash">
+    <h2 class="block-title">AI 추천 순위 TOP{len(ranked)}</h2>
+    <ol class="rank-list">{''.join(items)}</ol>
+    {multi_html}
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)} · GenRank.com 점수는 같은 카테고리·같은 주 안에서만 비교할 수 있습니다.</p>
+    <hr class="dash">
+    <form method="post" action="/sleuth" class="inline-form">
+      <input type="hidden" name="text" value="{esc(sample_text)}">
+      <button type="submit" class="btn btn-primary">이 문장으로 검거해 보기</button>
+      <span class="form-hint">“{esc(sample_text)}”</span>
+    </form>
+  </section>
+  <nav class="pager"><a href="/">← 다른 문장 검거하기</a><a href="/status">데이터 출처·상태</a></nav>
+</article>"""
+
+    return body
+
+
+# ------------------------------------------------------------------- brand
+def brand_body(index, name: str, week: str, site_url: str) -> str | None:
+    b = index.brands.get(name)
+    ov = index.overviews.get(name)
+    if not b and not ov:
+        return None
+    slug = (b["slug"] if b and b["slug"] else (ov["slug"] if ov else ""))
+    display = name
+    recs = b["records"] if b else []
+    rec_items = "".join(
+        f'<li><a href="/category/{esc(r["category_key"])}">{esc(r["category_name"])}</a> '
+        f'<span class="mono">{r["rank"]}위 · {num(r["score"])}</span> '
+        f'{_ext(genrank_category_url(r["category_key"]), "GenRank.com 카테고리 ↗")}</li>' for r in recs[:10]
+    )
+    ov_html = ""
+    if ov:
+        fp = _fingerprint_for(index, name)
+        q_items = "".join(
+            f'<li><a href="/question/{esc(q["slug"])}">{esc(q["text"])}</a> '
+            f'<span class="mono">{pct_txt(q.get("inclusion_rate_4w"))}</span> '
+            f'<span class="muted">평균 {esc(q.get("mean_rank") if q.get("mean_rank") is not None else "—")}위</span> '
+            f'{_ext(genrank_question_url(q["slug"]), "GenRank.com 질문 ↗")}</li>' for q in ov["questions"][:8]
+        )
+        co_items = "".join(
+            f'<li>{_ext(genrank_entity_url(c["slug"]), c["name"] + " ↗")}</li>' for c in ov["co_mentions"][:8]
+        )
+        trend_items = ""
+        for t in ov["trend"]:
+            if not t["points"]:
+                continue
+            cat = index.categories.get(t["category_key"]) or {"name": t["category_key"], "key": t["category_key"]}
+            pts = " → ".join(f"{p['rank']}위" for p in t["points"])
+            trend_items += (f'<li><a href="/category/{esc(cat["key"])}">{esc(cat["name"])}</a> '
+                            f'<span class="mono">{esc(pts)}</span></li>')
+        ov_html = f"""
+  <section class="receipt sheet" aria-label="브랜드 기록">
+    <hr class="dash">
+    <h2 class="block-title">표면 지문 1줄</h2>
+    <p class="fingerprint">{esc(fp["line"])}</p>
+    <p class="block-note">6개 AI 비교표가 아니라, 이 브랜드가 가장 자주 언급된 AI 답변 표면 하나만 적었어요.</p>
+    <hr class="dash">
+    <h2 class="block-title">질문별 최근 4주 언급률</h2>
+    <ul class="plain-list">{q_items or '<li>—</li>'}</ul>
+    <hr class="dash">
+    <h2 class="block-title">함께 언급된 브랜드</h2>
+    <ul class="inline-list">{co_items or '<li>—</li>'}</ul>
+    <hr class="dash">
+    <h2 class="block-title">최근 4주 순위 추이</h2>
+    <ul class="plain-list">{trend_items or '<li>—</li>'}</ul>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(ov.get('week_start') or week)}</p>
+  </section>"""
+    else:
+        ov_html = ('<p class="notice notice-slow">이 브랜드는 6개 AI 표면 언급 기록(overview)이 저장되어 있지 않아 '
+                   '카테고리 순위 기록만 보여드립니다.</p>')
+    sample_text = f"{display} 추천해"
+    body = f"""
+<article class="page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">브랜드</span> · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    <h1>{esc(display)}</h1>
+    <p class="lead">{esc((ov or {}).get('description') or '')}</p>
+    <p class="match-links">{_ext(genrank_entity_url(slug), f"GenRank.com {display} 브랜드 페이지 →")}</p>
+  </header>
+  <section class="receipt sheet" aria-label="카테고리 순위 기록">
+    <hr class="dash">
+    <h2 class="block-title">이 브랜드가 이름을 올린 카테고리</h2>
+    <ul class="plain-list">{rec_items or '<li>기록 없음</li>'}</ul>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>
+  </section>
+  {ov_html}
+  <section class="receipt sheet">
+    <form method="post" action="/sleuth" class="inline-form">
+      <input type="hidden" name="text" value="{esc(sample_text)}">
+      <button type="submit" class="btn btn-primary">이 브랜드로 검거해 보기</button>
+      <span class="form-hint">“{esc(sample_text)}”</span>
+    </form>
+  </section>
+  <nav class="pager"><a href="/">← 다른 문장 검거하기</a><a href="/status">데이터 출처·상태</a></nav>
+</article>"""
+    return body
+
+
+def _fingerprint_for(index, name: str) -> dict:
+    from server import sleuth
+    return sleuth._fingerprint(index, [name], "")
+
+
+# ---------------------------------------------------------------- question
+def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
+    hits = []
+    for name, ov in index.overviews.items():
+        for q in ov["questions"]:
+            if q["slug"] == slug:
+                hits.append((ov, q))
+                break
+    if not hits:
+        return None
+    q0 = hits[0][1]
+    items = "".join(
+        f'<li><a href="/brand/{esc(ov["slug"])}">{esc(ov["name"])}</a> '
+        f'<span class="mono">{pct_txt(q.get("inclusion_rate_4w"))}</span> '
+        f'<span class="muted">평균 {esc(q.get("mean_rank") if q.get("mean_rank") is not None else "—")}위</span> '
+        f'{_ext(genrank_entity_url(ov["slug"]), "GenRank.com 브랜드 ↗")}</li>' for ov, q in hits
+    )
+    body = f"""
+<article class="page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">질문</span> · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    <h1>“{esc(q0['text'])}”</h1>
+    <p class="lead">이 질문에 대한 최근 4주 AI 답변에서 이름이 오른 브랜드와 언급률입니다.</p>
+    <p class="match-links">{_ext(genrank_question_url(slug), "GenRank.com 질문 페이지 →")}</p>
+  </header>
+  <section class="receipt sheet">
+    <hr class="dash">
+    <h2 class="block-title">이 질문에서 기록된 브랜드</h2>
+    <ul class="plain-list">{items}</ul>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>
+  </section>
+  <nav class="pager"><a href="/">← 다른 문장 검거하기</a><a href="/status">데이터 출처·상태</a></nav>
+</article>"""
+    title = f"“{q0['text']}” — GenRank.com 질문별 4주 언급률 | {SITE_NAME}"
+    desc = f"GenRank.com 질문 ‘{q0['text']}’의 최근 4주 AI 답변 언급률과 평균 순위. 출처: GenRank.com."
+    return body, title, desc
+
+
+# ------------------------------------------------------------------ status
+def status_body(index, conn, week: str, state: str = "") -> str:
+    runs = conn.execute("SELECT week_start, status, questions_completed, questions_total, completed_at "
+                        "FROM runs ORDER BY week_start DESC LIMIT 4").fetchall()
+    run_items = "".join(
+        f'<li class="mono">{esc(r["week_start"])} · {esc(r["status"])} · '
+        f'{r["questions_completed"]}/{r["questions_total"]} 질문 · 완료 {esc((r["completed_at"] or "")[:16].replace("T", " "))} UTC</li>'
+        for r in runs)
+    n_cats = len(index.categories)
+    n_ranked = sum(1 for c in index.categories.values() if c["ranked"])
+    n_brands = len(index.brands)
+    n_ov = len(index.overviews)
+    n_rank_rows = conn.execute("SELECT COUNT(*) FROM rankings WHERE week_start = ?", (index.ranking_week or "",)).fetchone()[0]
+    n_flips = len(index.flips)
+    body = f"""
+<article class="page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">데이터 출처·상태</span> · 측정 주 {esc(week)}</p>
+    <h1>이 영수증은 무엇을 읽나</h1>
+    <p class="lead">복붙 감별소는 수집기가 <strong>GenRank.com 공개 API v2</strong>에서 받아 저장한 공개 응답(측정 주 {esc(week)})을 SQLite 시드로 싣고, 요청 시에는 저장본만 읽습니다. <strong>웹 서버는 요청할 때 GenRank.com API를 호출하지 않습니다.</strong></p>
+  </header>
+  <section class="receipt sheet">
+    <hr class="dash">
+    <h2 class="block-title">저장된 자료 (시드)</h2>
+    <ul class="plain-list">
+      <li>카테고리 {n_cats}개 중 AI 추천 순위 보유 {n_ranked}개 (TOP3 카탈로그 + 추적 10개 카테고리 TOP10 {n_rank_rows}행)</li>
+      <li>고유 브랜드 {n_brands}개 · 이번 주 1위 변동 {n_flips}건 · 브랜드 overview {n_ov}개(질문별 6개 AI 표면 언급·함께 언급·4주 추이)</li>
+      <li>측정 실행: {run_items or "기록 없음"}</li>
+    </ul>
+    <hr class="dash">
+    <h2 class="block-title">실제로 쓴 GenRank.com API v2 경로</h2>
+    <ul class="plain-list mono">
+      <li>GET /api/v2/runs?language=ko&amp;weeks=4 — 주간 측정 실행 상태</li>
+      <li>GET /api/v2/categories?language=ko&amp;limit=1000 — 카테고리 622개 목록·상위 3</li>
+      <li>GET /api/v2/categories/{'{key}'}/rankings?language=ko&amp;limit=10 — 카테고리 순위·previous_rank</li>
+      <li>GET /api/v2/entities/{'{id}'}/overview?language=ko — 질문별 4주 언급률·6개 AI 표면·함께 언급·4주 추이</li>
+    </ul>
+    <p class="block-note">API 키는 수집기 환경변수 <span class="mono">GENRANK_API_KEY</span>로만 주입하며 저장소·시드·화면·로그에 남기지 않습니다. 공개 시드 <span class="mono">seed/flips.seed.json</span>에는 공개 응답 테이블만 들어갑니다.</p>
+    <hr class="dash">
+    <h2 class="block-title">상태 재현 링크</h2>
+    <ul class="plain-list">
+      <li><a href="/?state=empty">빈 결과 (?state=empty)</a> — 매칭 0건 + [샘플로 보기]</li>
+      <li><a href="/?state=slow">느린 응답 (?state=slow)</a> — 400ms 초과 시 저장본 우선 표시 + 지연 안내</li>
+      <li><a href="/?state=error">오류 폴백 (?state=error)</a> — SQLite 오류 배너 + 공개 시드 폴백</li>
+    </ul>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)} · {_ext(genrank_home(), "GenRank.com 한국어 인덱스 ↗")}</p>
+  </section>
+  <nav class="pager"><a href="/">← 검거소</a><a href="/sample/1">샘플 1</a></nav>
+</article>"""
+    return body
+
+
+# ------------------------------------------------------------------- error
+def error_page(site_url: str, code: int, title: str, message: str, *, week: str = WEEK) -> str:
+    base = (site_url or "").rstrip("/")
+    body = f"""
+<article class="page error-page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">{code}</span> · 복붙 감별소</p>
     <h1>{esc(title)}</h1>
     <p class="lead">{esc(message)}</p>
-    <p><a class="back" href="/">← 이번 주 방송으로</a> · <a href="/archive">지난 호</a> · <a href="/status">수집 상태</a></p>
   </header>
-</article>"""
-    return page_shell(title=f"{code} {title} — Weekly Flip Radio", description=message, path="/",
-                      og_path="/og/default.png", site_url=site_url, body=body)
-
-
-# ------------------------------------------------------------------- archive
-def archive_body(episodes: list[dict], site_url: str) -> str:
-    items = []
-    for i, e in enumerate(episodes):
-        ep = e["episode"]
-        flip_keys = ep.get("flip_keys") or []
-        names = " · ".join((_cat_name(k) or k) for k in flip_keys[:4])
-        more = f" 외 {len(flip_keys) - 4}곳" if len(flip_keys) > 4 else ""
-        items.append(
-            f'<li class="issue"><a class="issue-link" href="/episode/{esc(e["week_start"])}">'
-            f'<span class="issue-week"><span class="week-badge">측정 주 {esc(e["week_start"])}</span> 제{int(week_code(e["week_start"]).split("-")[1])}주</span>'
-            f'<span class="issue-title">{esc(ep.get("heading") or ep["title"])} — {esc(korean_date(e["week_start"]))}</span>'
-            f'<span class="issue-desc">{esc(names + more)}</span>'
-            f'<span class="issue-meta mono">{float(e["duration_sec"]):g}초 · {e["char_count"]}자 · 변동 {len(flip_keys)}건</span>'
-            f'</a></li>'
-        )
-    body = f"""
-<article class="episode archive">
-  <header class="episode-head">
-    <p class="kicker"><span class="week-badge">지난 호</span><span class="kicker-sep">·</span>매주 일요일 새 회차</p>
-    <h1>지난 호</h1>
-    <p class="lead">측정 주마다 한 편씩 쌓입니다. 지난 주에 1위가 바뀐 곳이 어디였는지 다시 들어보세요.</p>
-  </header>
-  <ol class="issue-list">{''.join(items) if items else '<li>아직 지난 호가 없습니다.</li>'}</ol>
-</article>"""
-    return page_shell(title="지난 호 — Weekly Flip Radio",
-                      description="매주 일요일 AI 추천 1위가 바뀐 카테고리만 60초로 전하는 Weekly Flip Radio의 지난 방송 목록.",
-                      path="/archive", og_path="/og/default.png", site_url=site_url, body=body, active="archive")
-
-
-# ------------------------------------------------------------------ category
-def category_body(data: dict, subs: set[str], site_url: str) -> str:
-    cat = data["category"]
-    key = cat["key"]
-    name = cat.get("name_ko") or key
-    week = data.get("week")
-    flip = data.get("flip")
-    rankings = data["rankings"]
-    ev = (flip or {}).get("evidence") or {}
-
-    subscribed = key in subs
-    sub_btn = f"""
-  <form method="post" action="/subscribe" class="subs-inline">
-    <input type="hidden" name="next" value="/category/{esc(key)}">
-    <input type="hidden" name="cat" value="{esc(key)}">
-    <button type="submit" class="btn btn-secondary">{'구독 해제' if subscribed else '이 카테고리 구독'}</button>
-    <span class="subs-count">{'지금 구독 중' if subscribed else '구독하면 다음 주 변동을 먼저 알려드립니다'}</span>
-  </form>""" if True else ""
-
-    # Ranking table
-    rank_rows = []
-    for r in rankings:
-        move = ""
-        pr = r.get("previous_rank")
-        if pr is None:
-            move = '<span class="mv mv-new">신규</span>'
-        elif pr == r["rank"]:
-            move = '<span class="mv mv-same">유지</span>'
-        elif pr > r["rank"]:
-            move = f'<span class="mv mv-up">▲ {pr - r["rank"]}</span>'
-        else:
-            move = f'<span class="mv mv-down">▼ {r["rank"] - pr}</span>'
-        rank_rows.append(
-            f'<tr{" class=leader" if r["rank"] == 1 else ""}>'
-            f'<td class="mono">{r["rank"]}</td>'
-            f'<td><a href="{genrank_entity_url(r["entity_slug"] or "")}" rel="noopener">{esc(r["entity_name"])}</a></td>'
-            f'<td class="mono num">{esc(score(r["score"]))}</td>'
-            f'<td class="mono">{esc(str(pr) if pr is not None else "—")}</td><td>{move}</td></tr>'
-        )
-
-    if flip:
-        trend = ev.get("trend") or []
-        qs = ev.get("questions") or []
-        q_rows = "".join(
-            f'<li><a href="/question/{esc(q["slug"])}">{esc(q["text"])}</a> '
-            f'<span class="mono">{pct(q.get("inclusion_rate_4w"))}</span> '
-            f'<span class="muted">· 평균 {esc(q.get("mean_rank"))}위</span> '
-            f'<a class="ext" href="{genrank_question_url(q["slug"])}" rel="noopener">GenRank.com ↗</a></li>'
-            for q in qs[:6])
-        co = "".join(f'<li><a href="{genrank_entity_url(c.get("slug") or "")}" rel="noopener">{esc(c.get("name"))}</a> '
-                     f'<span class="mono muted">{c.get("answers")}개 답변</span></li>' for c in ev.get("co_mentions") or [])
-        src = "".join(f'<li><span class="mono">{esc(s.get("domain"))}</span> <span class="muted">답변 {s.get("answers")}개</span></li>'
-                      for s in ev.get("sources") or [])
-        ss = ev.get("score_summary") or {}
-        flip_block = f"""
-  <section class="cat-flip" aria-labelledby="cf-h">
-    <div class="section-head">
-      <h2 id="cf-h">이번 주 1위 변동 <span class="h2-sub">측정 주 {esc(week)}</span></h2>
-      <p class="hint">GenRank.com 순위 응답의 지난주 순위와 이번 주 점수, 그리고 브랜드 개요(overview) 응답에서 뽑은 근거입니다.</p>
+  <section class="empty-match">
+    <p class="empty-stamp">다시 시도</p>
+    <div class="empty-actions">
+      <a class="btn btn-primary" href="/">검거소로</a>
+      <a class="btn" href="/sample/1">샘플로 보기</a>
+      <a class="btn" href="/status">데이터 출처·상태</a>
     </div>
-    <p class="flip-move big"><span class="old">{esc(flip.get('prev_leader_name') or '신규')}</span> <span class="arrow" aria-hidden="true">→</span>
-      <strong><a href="{genrank_entity_url(flip.get('new_leader_slug') or '')}" rel="noopener">{esc(flip['new_leader_name'])}</a></strong></p>
-    <p class="flip-facts"><span class="mono">{'2위→1위' if flip.get('new_leader_prev_rank') == 2 else str(flip.get('new_leader_prev_rank')) + '위→1위'}</span> ·
-      <span class="mono">{esc(score(flip.get('new_leader_score')))}점</span> · 2위 {esc(flip.get('runner_up_name') or '—')}와
-      <span class="mono">{esc(score(flip.get('score_gap')))}점 차</span>
-      {f'· 지난주 1위 점수 <span class="mono">{esc(score(flip.get("prev_leader_score")))}점</span>' if flip.get('prev_leader_score') is not None else ''}</p>
-    {finding_html(flip)}
-    {f'<div class="trend-wrap">{trend_ladder(trend)}<span class="trend-text">최근 4주 순위 <strong>{esc(trend_text(trend))}</strong></span></div>' if trend else ''}
-    <dl class="ev">
-      <dt>질문별 언급률 (최근 4주)</dt><dd><ul class="plain">{q_rows or '<li>질문 근거가 없습니다.</li>'}</ul></dd>
-      <dt>함께 언급된 브랜드</dt><dd><ul class="inline">{co or '<li>—</li>'}</ul></dd>
-      <dt>AI 답변이 인용한 출처</dt><dd><ul class="inline">{src or '<li>—</li>'}</ul></dd>
-      <dt>4주 집계</dt><dd class="mono">답변 {ss.get('trials_4w', '—')}개 중 {ss.get('mentions_4w', '—')}개에서 언급 · 포함률 {pct(ss.get('inclusion_rate_4w'))} · 질문 {ss.get('questions', '—')}개{p(' · ' + esc(ev.get('description')) if ev.get('description') else '')}</dd>
-    </dl>
-    <p class="flip-links">
-      <a href="{genrank_category_url(key)}" rel="noopener">GenRank.com 카테고리 페이지 ↗</a>
-      <a href="{genrank_edition_category_url(week, key)}" rel="noopener">{week_code(week)} 에디션 페이지 ↗</a>
-      <a href="/brand/{esc(flip.get('new_leader_slug') or flip['new_leader_id'])}">이 브랜드 기록 보기 →</a>
-    </p>
-  </section>"""
-        title = f"{name} 1위 변동: {flip.get('prev_leader_name') or '신규'} → {flip['new_leader_name']} ({week}) — Weekly Flip Radio"
-        desc = (f"{week} 측정 GenRank.com {name} 카테고리에서 {flip['new_leader_name']}가 "
-                f"{flip.get('new_leader_prev_rank')}위에서 1위로 올랐습니다. 2위와 {score(flip.get('score_gap'))}점 차. 근거와 최근 4주 순위.")
-        h1 = name
-    else:
-        top = rankings[0] if rankings else None
-        gap = None
-        if len(rankings) > 1:
-            gap = round(float(rankings[0]["score"] or 0) - float(rankings[1]["score"] or 0), 2)
-        flip_block = f"""
-  <section class="cat-flip" aria-labelledby="cf-h">
-    <div class="section-head">
-      <h2 id="cf-h">이번 주 1위 변동 없음 <span class="h2-sub">측정 주 {esc(week or '—')}</span></h2>
-    </div>
-    <p class="flip-move big"><strong>{esc(top['entity_name']) if top else '—'}</strong> <span class="old">1위 유지</span></p>
-    {f'<p class="flip-facts">2위 {esc(rankings[1]["entity_name"])}와 <span class="mono">{esc(score(gap))}점 차</span> · 이번 주는 1위가 바뀌지 않아 방송 대목에 들어가지 않았습니다.</p>' if top and len(rankings) > 1 else ''}
-    <p class="flip-links"><a href="{genrank_category_url(key)}" rel="noopener">GenRank.com 카테고리 페이지 ↗</a>
-      {f'<a href="{genrank_edition_category_url(week, key)}" rel="noopener">{week_code(week)} 에디션 페이지 ↗</a>' if week else ''}</p>
-  </section>"""
-        title = f"{name} — 1위·순위 (측정 주 {week or '—'}) — Weekly Flip Radio"
-        desc = f"측정 주 {week or '—'} GenRank.com {name} 카테고리 순위와 1위 변동 여부. 출처: GenRank.com."
-        h1 = name
-
-    body = f"""
-<article class="episode category">
-  <header class="episode-head">
-    <p class="kicker"><span class="week-badge">측정 주 {esc(week or '—')}</span><span class="kicker-sep">·</span>카테고리<span class="kicker-sep">·</span><span class="source-inline">출처: GenRank.com</span></p>
-    <h1>{esc(h1)}</h1>
-    <p class="lead">{esc(cat.get('name_en') or '')} · GenRank.com 카테고리 <span class="mono">{esc(key)}</span>{f" · 질문 {cat.get('questions')}개 · 브랜드 {cat.get('brands')}개" if cat.get('questions') else ''}</p>
-    {sub_btn}
-  </header>
-  {flip_block}
-  <section class="rankings" aria-labelledby="rk-h">
-    <div class="section-head">
-      <h2 id="rk-h">이번 주 순위 상위 10 <span class="h2-sub">측정 주 {esc(week or '—')}</span></h2>
-      <p class="hint">‘전주’는 지난 측정 주의 순위입니다. 브랜드 이름은 GenRank.com 브랜드 페이지로 이어집니다.</p>
-    </div>
-    <table class="rank-table">
-      <thead><tr><th scope="col">순위</th><th scope="col">브랜드</th><th scope="col" class="num">점수</th><th scope="col">전주</th><th scope="col">변화</th></tr></thead>
-      <tbody>{''.join(rank_rows) or '<tr><td colspan="5">순위 데이터가 없습니다.</td></tr>'}</tbody>
-    </table>
-    <p class="hint">GenRank.com 점수는 같은 카테고리·같은 주 안에서만 비교할 수 있습니다. 출처: <a href="{genrank_category_url(key)}" rel="noopener">GenRank.com — {esc(name)}</a></p>
   </section>
 </article>"""
-    return page_shell(title=title, description=desc, path=f"/category/{key}",
-                      og_path=f"/og/category-{key}.png", site_url=site_url, body=body)
+    return page_shell(title=f"{code} {title} | {SITE_NAME}", description=message,
+                      og_path="/og/state-error.png", path="/", site_url=base, body=body, week=week)
 
 
-def p(markup: str) -> str:
-    return markup
-
-
-# --------------------------------------------------------------------- brand
-def brand_body(b: dict, week: str | None, site_url: str) -> str:
-    ent = b["entity"] or {}
-    name = b.get("name") or ent.get("name") or b["slug"]
-    slug = b.get("slug") or ""
-    ev = b.get("evidence") or {}
-    cats = b.get("categories") or []
-    qs = ev.get("questions") or []
-    ss = ev.get("score_summary") or {}
-    flip = b.get("flip")
-
-    cat_rows = "".join(
-        f'<li><a href="/category/{esc(c.get("key"))}">{esc(c.get("name_ko"))}</a> '
-        f'<span class="mono">{c.get("rank")}위 / {c.get("total")}개</span> · 점수 <span class="mono">{esc(score(c.get("score")))}</span> · '
-        f'4주 <span class="mono">{c.get("mentions_4w")}회</span> · <a class="ext" href="{genrank_category_url(c.get("key") or "")}" rel="noopener">GenRank.com ↗</a></li>'
-        for c in cats[:4])
-    q_rows = "".join(
-        f'<li><a href="/question/{esc(q["slug"])}">{esc(q["text"])}</a> <span class="mono">{pct(q.get("inclusion_rate_4w"))}</span> '
-        f'<span class="muted">· 평균 {esc(q.get("mean_rank"))}위</span> · <a class="ext" href="{genrank_question_url(q["slug"])}" rel="noopener">GenRank.com ↗</a></li>'
-        for q in qs[:8])
-    trend_rows = ""
-    for t in b.get("trend_all") or []:
-        cat = t.get("category") or {}
-        pts = t.get("points") or []
-        if not pts:
-            continue
-        trend_rows += (f'<li><a href="/category/{esc(cat.get("key"))}">{esc(cat.get("name_ko"))}</a> '
-                       f'<span class="mono">{esc(" → ".join(str(p.get("rank")) + "위" for p in pts))}</span></li>')
-    co = "".join(f'<li><a href="{genrank_entity_url(c.get("slug") or "")}" rel="noopener">{esc(c.get("name"))}</a> '
-                 f'<span class="mono muted">{c.get("answers")}개 답변</span></li>' for c in ev.get("co_mentions") or [])
-    src = "".join(f'<li><span class="mono">{esc(s.get("domain"))}</span> <span class="muted">답변 {s.get("answers")}개</span></li>'
-                  for s in ev.get("sources") or [])
-    flip_line = ""
-    if flip:
-        flip_line = (f'<p class="notice">측정 주 <strong>{esc(flip["week_start"])}</strong>에 '
-                     f'<a href="/category/{esc(flip["category_key"])}">{esc(flip["category_name"])}</a>에서 '
-                     f'<strong>1위</strong>로 올랐습니다. 지난주 순위 {esc(str(flip.get("new_leader_prev_rank")))}위 · '
-                     f'{esc(score(flip.get("new_leader_score")))}점 · 2위와 {esc(score(flip.get("score_gap")))}점 차.</p>')
-    body = f"""
-<article class="episode brand">
-  <header class="episode-head">
-    <p class="kicker"><span class="week-badge">측정 주 {esc(b.get('week_start') or week or '—')}</span><span class="kicker-sep">·</span>브랜드<span class="kicker-sep">·</span><span class="source-inline">출처: GenRank.com</span></p>
-    <h1>{esc(name)}</h1>
-    <p class="lead">{esc(ent.get('description') or '')}</p>
-    {flip_line}
-    <p class="flip-links"><a href="{genrank_entity_url(slug)}" rel="noopener">GenRank.com 브랜드 페이지 ↗</a></p>
-  </header>
-  <section class="rankings" aria-labelledby="bq-h">
-    <div class="section-head"><h2 id="bq-h">이 브랜드가 이름을 올린 카테고리</h2></div>
-    <ul class="plain">{cat_rows or '<li>—</li>'}</ul>
-    <div class="section-head"><h2>최근 4주 순위 추이</h2></div>
-    <ul class="plain">{trend_rows or '<li>—</li>'}</ul>
-    <div class="section-head"><h2>질문별 최근 4주 언급률</h2></div>
-    <ul class="plain">{q_rows or '<li>—</li>'}</ul>
-    <dl class="ev">
-      <dt>함께 언급된 브랜드</dt><dd><ul class="inline">{co or '<li>—</li>'}</ul></dd>
-      <dt>AI 답변이 인용한 출처</dt><dd><ul class="inline">{src or '<li>—</li>'}</ul></dd>
-      <dt>4주 집계</dt><dd class="mono">답변 {ss.get('trials_4w', '—')}개 중 {ss.get('mentions_4w', '—')}개 언급 · 포함률 {pct(ss.get('inclusion_rate_4w'))} · 질문 {ss.get('questions', '—')}개</dd>
-    </dl>
-  </section>
-</article>"""
-    title = f"{name} — GenRank.com 순위·질문별 언급률 (측정 주 {b.get('week_start') or week or '—'}) — Weekly Flip Radio"
-    desc = f"{name}가 GenRank.com에서 1위로 오른 근거: 최근 4주 순위, 질문별 답변 언급률, 함께 언급된 브랜드. 출처: GenRank.com."
-    return page_shell(title=title, description=desc, path=f"/brand/{slug}", og_path=f"/og/brand-{slug}.png",
-                      site_url=site_url, body=body)
-
-
-# ------------------------------------------------------------------ question
-def question_body(slug: str, hits: list[dict], site_url: str) -> str:
-    q0 = hits[0]["question"]
-    text = q0.get("text") or slug
-    rows = "".join(
-        f'<li><span class="mono">{pct(h["question"].get("inclusion_rate_4w"))}</span> · 평균 <span class="mono">{esc(h["question"].get("mean_rank"))}위</span> · '
-        f'<a href="/brand/{esc(h["entity_slug"])}">{esc(h["entity_name"])}</a> '
-        f'<a class="ext" href="{genrank_entity_url(h["entity_slug"])}" rel="noopener">GenRank.com ↗</a></li>'
-        for h in hits)
-    body = f"""
-<article class="episode question">
-  <header class="episode-head">
-    <p class="kicker"><span class="week-badge">측정 주 {esc(hits[0].get('week_start') or '—')}</span><span class="kicker-sep">·</span>질문<span class="kicker-sep">·</span><span class="source-inline">출처: GenRank.com</span></p>
-    <h1>“{esc(text)}”</h1>
-    <p class="lead">이 질문에 대한 AI 답변에서, 이번 주 1위로 오른 브랜드가 얼마나 자주 이름을 올렸는지 보여줍니다. (최근 4주 집계)</p>
-    <p class="flip-links"><a href="{genrank_question_url(slug)}" rel="noopener">GenRank.com 질문 페이지 ↗</a></p>
-  </header>
-  <section class="rankings">
-    <div class="section-head"><h2>이 질문에서 기록된 브랜드</h2></div>
-    <ul class="plain">{rows}</ul>
-  </section>
-</article>"""
-    return page_shell(title=f"“{text}” — GenRank.com 질문별 언급률 — Weekly Flip Radio",
-                      description=f"GenRank.com 질문 ‘{text}’의 최근 4주 답변 언급률과 순위. 출처: GenRank.com.",
-                      path=f"/question/{slug}", og_path=f"/og/question-{slug}.png", site_url=site_url, body=body)
-
-
-# -------------------------------------------------------------------- status
-def status_body(st: dict, site_url: str) -> str:
-    warn = "".join(f'<li class="notice notice-warn">{esc(w)}</li>' for w in st["warnings"])
-    runs = "".join(
-        f'<tr><td class="mono">{esc(r["week_start"])}</td><td>{esc(r["status"])}</td>'
-        f'<td class="mono num">{r["questions_completed"]}/{r["questions_total"]}</td>'
-        f'<td class="mono">{esc((r["completed_at"] or "")[:16].replace("T", " "))} UTC</td></tr>'
-        for r in st["runs"])
-    calls = "".join(
-        f'<tr><td class="mono">{esc(c["ts"][11:19])}Z</td><td class="mono">{esc(c["endpoint"])}</td>'
-        f'<td class="mono">{c["status"]}</td><td class="mono num">{c["quota_remaining"] if c["quota_remaining"] is not None else "—"}</td>'
-        f'<td class="mono num">{c["duration_ms"] if c["duration_ms"] is not None else "—"}ms</td></tr>'
-        for c in st["last_calls"])
-    t = st["today"] or {}
-    last_quota = next((c["quota_remaining"] for c in st["last_calls"] if c["quota_remaining"] is not None), None)
-    last_limit = next((c["quota_limit"] for c in st["last_calls"] if c["quota_limit"] is not None), None)
-    body = f"""
-<article class="episode status">
-  <header class="episode-head">
-    <p class="kicker"><span class="week-badge">수집 상태</span><span class="kicker-sep">·</span>폴러가 마지막으로 남긴 기록</p>
-    <h1>수집 상태</h1>
-    <p class="lead">이 화면은 웹 서버가 아니라 <strong>수집기(collector)</strong>가 API v2에서 받아 SQLite에 남긴 기록입니다. 웹 서버는 요청할 때 GenRank.com을 호출하지 않습니다.</p>
-  </header>
-  {f'<ul class="warnings">{warn}</ul>' if warn else '<p class="notice notice-ok">수집 지연 없음 — 최신 완료 주의 방송이 올라와 있습니다.</p>'}
-  <section class="rankings">
-    <div class="section-head"><h2>주간 측정 실행</h2><p class="hint">마지막으로 확인한 /runs 응답</p></div>
-    <table class="rank-table"><thead><tr><th scope="col">측정 주</th><th scope="col">상태</th><th scope="col" class="num">완료/전체 질문</th><th scope="col">완료 시각</th></tr></thead>
-    <tbody>{runs or '<tr><td colspan="4">기록 없음</td></tr>'}</tbody></table>
-    <div class="section-head"><h2>오늘의 API 사용</h2>
-      <p class="hint">KST 하루 기준 · 마지막 응답의 오늘 남은 한도 {last_quota if last_quota is not None else '—'} / {last_limit if last_limit is not None else '—'}</p></div>
-    <p class="mono">호출 {t.get('n', 0)}건 (200: {t.get('ok') or 0} · 304: {t.get('nm') or 0} · 429: {t.get('rl') or 0} · 5xx: {t.get('err') or 0})</p>
-    <table class="rank-table"><thead><tr><th scope="col">시각(UTC)</th><th scope="col">엔드포인트</th><th scope="col">상태</th><th scope="col" class="num">남은 일 한도</th><th scope="col" class="num">소요</th></tr></thead>
-    <tbody>{calls or '<tr><td colspan="5">기록 없음</td></tr>'}</tbody></table>
-    <div class="section-head"><h2>저장된 자료</h2></div>
-    <p class="mono">카테고리 {st['counts']['categories']} · 순위 행 {st['counts']['rankings']} · 1위 변동 {st['counts']['flips']} · 근거(overview) {st['counts']['overviews']} · 방송 {st['counts']['episodes']}</p>
-    <p class="hint">최신 완료 주: {esc(st['latest_completed_week'] or '—')} · 방송 중인 주: {esc(st['latest_ep_week'] or '—')}</p>
-  </section>
-</article>"""
-    return page_shell(title="수집 상태 — Weekly Flip Radio",
-                      description="GenRank.com 주간 측정 수집 상태, API 사용량, 저장된 자료 현황.",
-                      path="/status", og_path="/og/default.png", site_url=site_url, body=body, active="status")
-
-
-# --------------------------------------------------------------- feed/misc
-def rss_feed(episodes: list[dict], site_url: str, cats: list[str] | None = None) -> str:
-    base = (site_url or "").rstrip("/")
-    cats = cats or []
-    names = ", ".join(_cat_name(c) or c for c in cats)
-    suffix = f" — 내 구독: {names}" if cats else ""
-    items = []
-    for e in episodes[:30]:
-        ep = e["episode"]
-        link = f"{base}/episode/{e['week_start']}"
-        items.append(
-            f"<item><title>{esc(ep['title'] + suffix)}</title><link>{esc(link)}</link>"
-            f"<guid isPermaLink=\"true\">{esc(link)}</guid>"
-            f"<pubDate>{_rfc2822(e['generated_at'])}</pubDate>"
-            f"<description>{esc(ep.get('description') or '')}</description></item>")
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0"><channel>
-<title>Weekly Flip Radio{esc(suffix)}</title>
-<link>{esc(base)}/</link>
-<description>일요일 아침 60초, GenRank.com AI 추천 1위가 바뀐 카테고리만 듣는 주간 라디오. 출처: GenRank.com</description>
-<language>ko</language>
-{''.join(items)}
-</channel></rss>"""
-
-
-def _rfc2822(iso: str) -> str:
-    from email.utils import format_datetime
-    from datetime import datetime, timezone
-    try:
-        dt = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        return format_datetime(dt)
-    except Exception:
-        return "Sun, 27 Dec 2026 00:00:00 +0000"
-
-
-def sitemap(episodes: list[dict], category_keys: list[str], brand_slugs: list[str], question_slugs: list[str],
-            site_url: str) -> str:
-    base = (site_url or "").rstrip("/")
-    urls = [f"{base}/", f"{base}/archive", f"{base}/status"]
-    urls += [f"{base}/episode/{e['week_start']}" for e in episodes]
-    urls += [f"{base}/category/{k}" for k in category_keys]
-    urls += [f"{base}/brand/{s}" for s in brand_slugs]
-    urls += [f"{base}/question/{s}" for s in question_slugs]
+# ----------------------------------------------------------------- sitemap
+def sitemap(urls: list[str]) -> str:
     body = "".join(f"<url><loc>{esc(u)}</loc></url>" for u in urls)
     return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'

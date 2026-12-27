@@ -1,32 +1,31 @@
 #!/usr/bin/env python3
-"""Weekly Flip Radio — SSR web server (Python standard library only).
+"""복붙 감별소 — SSR web server (Python standard library only).
 
   python3 server/app.py [--host 127.0.0.1] [--port 8787] [--db data/flips.db]
 
-The server reads only the SQLite store written by collector/poller.py; it never
-calls the GenRank.com API and never needs the API key.
+The server reads only the SQLite seed written by the collector; it never calls
+the GenRank.com API and never needs the API key.
 
 Routes
-  GET  /                     latest 60-second episode (SSR)
-  GET  /episode/{week}       one episode by measurement week
-  GET  /archive              every episode
-  GET  /category/{key}       category: flip evidence + top-10 ranking
-  GET  /brand/{slug}         brand record from the stored overview response
-  GET  /question/{slug}      question: 4-week mention rate of the flip brands
-  GET  /status               collector status, API calls and quota
-  POST /subscribe            save the interest categories cookie (works without JS)
-  GET  /audio/{week}.mp3     TTS track (data/audio/ first, then the committed assets/audio/)
-  GET  /og/…png              Open Graph cards (1200×630)
-  GET  /feed.xml             RSS of episodes
+  GET  /                    검거소 첫 화면 (입력창 + 샘플 검거 영수증 3장, SSR)
+  POST /sleuth              추천 문장 검거 → 303 /r/{id}
+  GET  /r/{id}              검거 영수증 (문장을 압축한 무상태 ID — 서버에 원문 저장 안 함)
+  GET  /sample/{1|2|3}      샘플 검거 영수증 페이지
+  GET  /category/{key}      카테고리: GenRank.com 순위 TOP3/TOP10 + 경보
+  GET  /brand/{slug}        브랜드 기록
+  GET  /question/{slug}     질문: 4주 언급률
+  GET  /status              데이터 출처·상태 (시드 현황, API 경로, 상태 재현 링크)
+  GET  /og/…png             Open Graph 카드 (1200×630 PNG, 페이지별로 다름)
+  GET  /?state=empty|slow|error   빈 결과 · 지연(>400ms) · 오류 폴백 상태 재현
   GET  /robots.txt, /sitemap.xml, /healthz
 """
 from __future__ import annotations
 
 import argparse
-import http.cookies
 import os
 import pathlib
 import sys
+import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,30 +35,27 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from common import db as dbm  # noqa: E402
-from common.weekcode import genrank_entity_url, week_code  # noqa: E402
-from server import og, queries, render  # noqa: E402
+from common.weekcode import genrank_category_url, genrank_entity_url, genrank_home, week_code  # noqa: E402
+from server import og, render, sleuth  # noqa: E402
 
 STATIC_DIR = PROJECT_ROOT / "server" / "static"
-AUDIO_DIR = PROJECT_ROOT / "data" / "audio"          # runtime TTS output (git-ignored)
-ASSET_AUDIO_DIR = PROJECT_ROOT / "assets" / "audio"   # public fallback shipped with the repo
-COOKIE_NAME = "wfr_subs"
-COOKIE_MAX_AGE = 180 * 24 * 3600
 MIME = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
-        ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon"}
+        ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8"}
+STATES = ("empty", "slow", "error")
+SLOW_DELAY_SEC = 0.45   # >400ms 지연 안내를 실제로 재현하기 위한 지연
+_INDEX_CACHE: dict[str, "sleuth.Index"] = {}   # 시드는 정적이라 프로세스 안에서 색인을 한 번만 만든다
 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "WeeklyFlipRadio/0.1"
+    server_version = "CopyPasteSleuth/1.0"
     db_file: str | None = None
 
     # ------------------------------------------------------------ utilities
     def _conn(self):
-        conn = dbm.connect(self.db_file)
-        return conn
+        return dbm.connect(self.db_file)
 
     def _site_url(self) -> str:
-        # Explicit override, then Render's own external URL (https://…onrender.com), then the request.
         for key in ("WFR_PUBLIC_URL", "RENDER_EXTERNAL_URL"):
             env = os.environ.get(key, "").strip()
             if env:
@@ -67,25 +63,6 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host") or f"127.0.0.1:{self.server.server_address[1]}"
         proto = (self.headers.get("X-Forwarded-Proto") or "http").split(",")[0].strip() or "http"
         return f"{proto}://{host}"
-
-    def _cookies(self) -> dict:
-        raw = self.headers.get("Cookie") or ""
-        jar = http.cookies.SimpleCookie()
-        try:
-            jar.load(raw)
-        except http.cookies.CookieError:
-            return {}
-        return {k: v.value for k, v in jar.items()}
-
-    def _subs(self, conn) -> set[str]:
-        val = self._cookies().get(COOKIE_NAME, "")
-        if not val:
-            return set()
-        keys = {k.strip() for k in urllib.parse.unquote(val).split(",") if k.strip()}
-        if not keys:
-            return set()
-        cat_keys = {r["key"] for r in conn.execute("SELECT key FROM categories").fetchall()}
-        return {k for k in keys if k in cat_keys}
 
     def _send(self, status: int, body: bytes, ctype: str, *, cache: str = "no-cache",
               extra_headers: dict | None = None, head_only: bool = False) -> None:
@@ -106,24 +83,23 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-    def _html(self, status: int, html: str, *, head_only: bool = False) -> None:
-        self._send(status, html.encode("utf-8"), "text/html; charset=utf-8", cache="public, max-age=60",
-                   head_only=head_only)
+    def _html(self, status: int, html: str, *, head_only: bool = False, cache: str = "no-cache") -> None:
+        self._send(status, html.encode("utf-8"), "text/html; charset=utf-8", cache=cache, head_only=head_only)
 
-    def _redirect(self, location: str, status: int = 303, extra_headers: dict | None = None) -> None:
+    def _redirect(self, location: str, status: int = 303) -> None:
         self.send_response(status)
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
-        if extra_headers:
-            for k, v in extra_headers.items():
-                self.send_header(k, v)
         self.end_headers()
 
-    def _not_found(self, conn, message: str, head_only: bool = False) -> None:
-        body = render.error_page(self._site_url(), 404, "이 페이지를 찾을 수 없습니다", message)
-        self._html(404, body, head_only=head_only)
+    def _not_found(self, message: str, *, week: str = render.WEEK, head_only: bool = False) -> None:
+        html = render.error_page(self._site_url(), 404, "이 페이지를 찾을 수 없습니다", message, week=week)
+        self._html(404, html, head_only=head_only)
 
-    # ------------------------------------------------------------ GET routes
+    def _state_meta(self, state: str) -> tuple[str, str, str]:
+        return render.STATE_META.get(state, ("", "", ""))
+
+    # ---------------------------------------------------------- GET/HEAD
     def do_GET(self) -> None:  # noqa: N802
         self._handle(head_only=False)
 
@@ -134,176 +110,245 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = urllib.parse.unquote(parsed.path)
         qs = urllib.parse.parse_qs(parsed.query)
+        state = (qs.get("state", [""])[0] or "").strip().lower()
+        if state not in STATES:
+            state = ""
         conn = None
         try:
-            conn = self._conn()
-            dbm.init_db(conn)
             if path.startswith("/static/"):
                 return self._serve_static(path, head_only)
+            # ---- DB 열기 (+ ?state=error 나 실제 DB 오류면 공개 시드 폴백)
+            fallback = state == "error"
+            if not fallback:
+                try:
+                    conn = self._conn()
+                    dbm.init_db(conn)
+                    conn.execute("SELECT COUNT(*) FROM categories").fetchone()
+                except Exception:
+                    traceback.print_exc()
+                    fallback = True
+                    try:
+                        if conn is not None:
+                            conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+            if fallback:
+                conn = dbm.memory_from_seed()
+            eff_state = "error" if fallback else state
+            if state == "slow":
+                time.sleep(SLOW_DELAY_SEC)
+            if eff_state == "error" and state != "error":
+                # 실제 장애로 폴백한 경우도 오류 배너를 띄운다
+                state = "error"
+                eff_state = "error"
+            cache_key = "seed-memory" if fallback else f"db:{self.db_file}"
+            index = _INDEX_CACHE.get(cache_key)
+            if index is None:
+                index = sleuth.Index(conn)
+                _INDEX_CACHE[cache_key] = index
+            render.WEEK = index.week
+            site = self._site_url()
+
             if path.startswith("/og/"):
-                return self._serve_og(conn, path, head_only)
-            if path.startswith("/audio/"):
-                return self._serve_audio(path, head_only)
+                return self._serve_og(index, path, head_only)
             if path == "/healthz":
                 return self._send(200, b'{"ok":true}', "application/json; charset=utf-8", cache="no-store",
                                   head_only=head_only)
             if path == "/robots.txt":
-                site = self._site_url()
                 body = f"User-agent: *\nAllow: /\nSitemap: {site}/sitemap.xml\n"
-                return self._send(200, body.encode("utf-8"), "text/plain; charset=utf-8", cache="public, max-age=3600",
-                                  head_only=head_only)
-            if path == "/feed.xml":
-                eps = queries.list_episodes(conn)
-                cats = [c.strip() for c in (qs.get("cats", [""])[0] or "").split(",") if c.strip()]
-                if cats:
-                    eps = [e for e in eps if set(e["episode"].get("flip_keys") or []) & set(cats)]
-                return self._send(200, render.rss_feed(eps, self._site_url(), cats).encode("utf-8"),
-                                  "application/rss+xml; charset=utf-8", cache="public, max-age=300", head_only=head_only)
-            if path == "/calendar.ics":
-                return self._send(200, self._ics(conn).encode("utf-8"), "text/calendar; charset=utf-8",
+                return self._send(200, body.encode("utf-8"), "text/plain; charset=utf-8",
                                   cache="public, max-age=3600", head_only=head_only)
             if path == "/sitemap.xml":
-                return self._sitemap(conn, head_only)
-            if path == "/status":
-                st = queries.collector_status(conn)
-                return self._html(200, render.status_body(st, self._site_url()), head_only=head_only)
-            if path == "/archive":
-                eps = queries.list_episodes(conn)
-                return self._html(200, render.archive_body(eps, self._site_url()), head_only=head_only)
-            if path == "/subscribe":
-                return self._redirect("/#subscribe", 302)
-            if path == "/" or path == "":
-                return self._home(conn, qs, head_only)
-            if path.startswith("/episode/"):
-                week = path[len("/episode/"):].strip("/")
-                return self._episode(conn, week, qs, head_only, is_home=False, active="archive")
+                return self._sitemap(index, site, head_only)
+            if path in ("/", ""):
+                return self._home(index, site, state, head_only)
+            if path.startswith("/sample/"):
+                return self._sample(index, site, path[len("/sample/"):].strip("/"), state, head_only)
+            if path.startswith("/r/"):
+                return self._receipt(index, site, path[len("/r/"):].strip("/"), state, head_only)
             if path.startswith("/category/"):
-                key = path[len("/category/"):].strip("/")
-                return self._category(conn, key, head_only)
+                return self._category(index, site, path[len("/category/"):].strip("/"), state, head_only)
             if path.startswith("/brand/"):
-                slug = path[len("/brand/"):].strip("/")
-                return self._brand(conn, slug, head_only)
+                return self._brand(index, site, path[len("/brand/"):].strip("/"), state, head_only)
             if path.startswith("/question/"):
-                slug = path[len("/question/"):].strip("/")
-                return self._question(conn, slug, head_only)
-            return self._not_found(conn, "주소가 바뀌었거나 없는 페이지입니다. 이번 주 방송이나 지난 호 목록에서 찾아보세요.",
-                                   head_only=head_only)
+                return self._question(index, site, path[len("/question/"):].strip("/"), state, head_only)
+            if path == "/status":
+                return self._status(index, conn, site, state, head_only)
+            return self._not_found("주소가 바뀌었거나 없는 영수증입니다. 첫 화면에서 문장을 붙여넣거나 샘플로 열어보세요.",
+                                   week=index.week, head_only=head_only)
         except Exception:
             traceback.print_exc()
             try:
                 body = render.error_page(self._site_url(), 500, "화면을 그리는 중 문제가 생겼습니다",
-                                         "잠시 뒤에 다시 열어 주세요. 수집 상태 페이지에서 최근 수집 기록을 확인할 수 있습니다.")
+                                         "잠시 뒤 다시 열어 주세요. 데이터 출처·상태 페이지에서 저장본 현황을 확인할 수 있습니다.",
+                                         week=render.WEEK)
                 self._html(500, body, head_only=head_only)
             except Exception:
                 pass
         finally:
             if conn is not None:
-                conn.close()
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
-    # ----------------------------------------------------------- page routes
-    def _context(self, conn, week: str | None):
-        cats = {r["key"]: r["name_ko"] for r in conn.execute("SELECT key, name_ko FROM categories").fetchall()}
-        render.set_cat_names(cats)
-        subs = self._subs(conn)
-        return cats, subs
+    # ----------------------------------------------------------- pages
+    def _state_meta_override(self, state: str, title: str, desc: str, og_path: str, path: str):
+        if state in render.STATE_META:
+            st_title, st_desc, og_name = render.STATE_META[state]
+            short = st_title.split(" — ")[0]
+            return (f"[{short}] {title}", desc, f"/og/{og_name}.png", f"{path}?state={state}")
+        return title, desc, og_path, path
 
-    def _home(self, conn, qs: dict, head_only: bool) -> None:
-        _, subs = self._context(conn, None)
-        ep = queries.get_episode(conn, None)
-        if not ep:
-            st = queries.collector_status(conn)
-            body = render.empty_home(self._site_url(), st["warnings"])
-            return self._html(200, body, head_only=head_only)
-        only_subs = qs.get("only", [""])[0] == "subs"
-        saved = qs.get("saved", [""])[0] == "1"
-        body = self._episode_html(conn, ep, subs, only_subs, saved=saved, is_home=True)
-        self._html(200, body, head_only=head_only)
+    def _home(self, index, site: str, state: str, head_only: bool) -> None:
+        week = index.week
+        samples = [(s, sleuth.analyze(index, s["text"])) for s in sleuth.SAMPLES]
+        body = render.home_body(index, samples, week, state=state, site_url=site)
+        title = "복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임?"
+        desc = (f"카톡·블로그·제안서의 추천 문장을 붙여넣으면 GenRank.com AI 추천 순위와 대조해 형광펜·검거 도장·"
+                f"순열 복붙 지수·되묻기 질문 3줄을 영수증 한 장으로 찍어드립니다. 출처: GenRank.com · 측정 주 {week}.")
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, "/og/home.png", "/")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, active="home", week=week, state=state)
+        self._html(200, html, head_only=head_only, cache="public, max-age=60")
 
-    def _episode(self, conn, week: str, qs: dict, head_only: bool, *, is_home: bool, active: str) -> None:
-        _, subs = self._context(conn, week)
-        ep = queries.get_episode(conn, week)
-        if not ep:
-            return self._not_found(conn, f"{week} 측정 주의 방송이 아직 없습니다. 지난 호 목록에서 다른 회차를 골라보세요.",
-                                   head_only=head_only)
-        only_subs = qs.get("only", [""])[0] == "subs"
-        saved = qs.get("saved", [""])[0] == "1"
-        self._html(200, self._episode_html(conn, ep, subs, only_subs, saved=saved, is_home=is_home), head_only=head_only)
+    def _sample(self, index, site: str, n_raw: str, state: str, head_only: bool) -> None:
+        if not n_raw.isdigit() or int(n_raw) not in sleuth.SAMPLE_BY_N:
+            return self._not_found("샘플은 1·2·3번만 있습니다.", week=index.week, head_only=head_only)
+        n = int(n_raw)
+        sample = sleuth.SAMPLE_BY_N[n]
+        res = sleuth.analyze(index, sample["text"])
+        week = index.week
+        body = render.sample_page_body(sample, res, week, site_url=site)
+        title = f"샘플 {n} · {sample['title']} — 복붙 감별소"
+        desc = (f"“{sample['text'][:70]}…” 샘플 검거 영수증 — {res['stamp']['label']} {res['stamp']['score']}%. "
+                f"출처: GenRank.com · 측정 주 {week}.")
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/sample-{n}.png", f"/sample/{n}")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, active="sample", week=week, state=state, og_type="article")
+        self._html(200, html, head_only=head_only, cache="public, max-age=60")
 
-    def _episode_html(self, conn, ep: dict, subs: set[str], only_subs: bool, *, saved: bool, is_home: bool) -> str:
-        week = ep["week_start"]
-        flips = queries.get_flips(conn, week)
-        tracked = queries.get_tracked(conn, week)
-        stamp = queries.episode_stamp(conn, week)
-        scope = queries.scope_counts(conn, week)
-        body = render.episode_body(ep, flips, tracked, subs, only_subs, is_home=is_home, saved=saved,
-                                   stamp=stamp, scope=scope)
-        path = "/" if is_home else f"/episode/{week}"
-        desc = ep.get("description") or "일요일 아침 60초, GenRank.com AI 추천 1위가 바뀐 카테고리만 듣는 주간 라디오. 출처: GenRank.com"
-        title = f"{ep['title']} — Weekly Flip Radio"
-        return render.page_shell(title=title, description=desc, path=path, og_path=f"/og/episode-{week}.png",
-                                 site_url=self._site_url(), body=body, active="home" if is_home else "archive",
-                                 og_type="article")
+    def _receipt(self, index, site: str, token: str, state: str, head_only: bool) -> None:
+        text = sleuth.decode_receipt_id(token)
+        if text is None:
+            return self._not_found("영수증 주소가 올바르지 않거나 문장이 너무 깁니다. 문장을 다시 붙여넣어 검거해 보세요.",
+                                   week=index.week, head_only=head_only)
+        res = sleuth.analyze(index, text)
+        week = index.week
+        body = render.receipt_page_body(res, week, state=state, site_url=site)
+        if res["matched_count"] > 0:
+            key_brand = res["brands"][0]["name"]
+            title = f"{res['stamp']['label']} {res['stamp']['score']}% · {key_brand} 추천 문장 검거 영수증 — 복붙 감별소"
+        else:
+            title = "매칭 0건 · 추천 문장 검거 영수증 — 복붙 감별소"
+        desc = (f"“{text[:64]}…” 문장 검거 영수증 — 순열 복붙 지수 {res['echo']}/100, {res['stamp']['label']}. "
+                f"되묻기 질문 3줄·동시 언급 대안 포함. 출처: GenRank.com · 측정 주 {week}.")
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/receipt-{token}.png", f"/r/{token}")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, active="home", week=week, state=state, og_type="article")
+        self._html(200, html, head_only=head_only, cache="public, max-age=300")
 
-    def _category(self, conn, key: str, head_only: bool) -> None:
-        _, subs = self._context(conn, None)
-        data = queries.get_category(conn, key)
-        if not data:
-            return self._not_found(conn, "저장된 순위가 없는 카테고리입니다. 이번 주 방송에서 바뀐 곳을 골라보세요.",
-                                   head_only=head_only)
-        body = render.category_body(data, subs, self._site_url())
-        self._html(200, body, head_only=head_only)
+    def _category(self, index, site: str, key: str, state: str, head_only: bool) -> None:
+        cat = index.categories.get(key)
+        if not cat:
+            return self._not_found("저장된 순위가 없는 카테고리입니다. 첫 화면이나 영수증에서 브랜드를 열어보세요.",
+                                   week=index.week, head_only=head_only)
+        multi = []
+        for r in cat["top3"]:
+            b = index.brands.get(r["name"])
+            if b and len(b["records"]) >= 2:
+                multi.append({"brand": r["name"], "n": len(b["records"]),
+                              "cats": [x["category_name"] for x in b["records"][:4]]})
+        body = render.category_body(cat, index.flips.get(key), index.week, multi, site)
+        top = cat["ranked"][0] if cat["ranked"] else None
+        if top:
+            title = f"{cat['name']} AI 추천 1위 {top['name']} ({render.num(top['score'])}) — 측정 주 {index.week} | 복붙 감별소"
+            desc = (f"측정 주 {index.week} GenRank.com {cat['name']} AI 추천 순위 TOP{len(cat['ranked'])}. "
+                    f"1위 {top['name']} {render.num(top['score'])}점"
+                    + (f", 2위와 {cat['gap']:.2f}점 차." if cat.get("gap") is not None else ".")
+                    + " 출처: GenRank.com.")
+        else:
+            title = f"{cat['name']} — TOP3 없음 | 복붙 감별소"
+            desc = f"GenRank.com {cat['name']} 카테고리 — 저장된 TOP3 순위가 아직 없습니다."
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/category-{key}.png", f"/category/{key}")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, week=index.week, state=state)
+        self._html(200, html, head_only=head_only)
 
-    def _brand(self, conn, slug: str, head_only: bool) -> None:
-        b = queries.get_brand(conn, slug)
-        if not b:
-            return self._not_found(conn, "이 브랜드의 근거 기록이 아직 없습니다. 이번 주 1위가 바뀐 브랜드부터 열람할 수 있습니다.",
-                                   head_only=head_only)
-        body = render.brand_body(b, None, self._site_url())
-        self._html(200, body, head_only=head_only)
+    def _brand(self, index, site: str, slug: str, state: str, head_only: bool) -> None:
+        name = None
+        for bname, b in index.brands.items():
+            if b["slug"] == slug or bname == slug:
+                name = bname
+                break
+        if name is None:
+            for oname, ov in index.overviews.items():
+                if ov["slug"] == slug or oname == slug:
+                    name = oname
+                    break
+        if name is None:
+            return self._not_found("이 브랜드의 기록이 없습니다. 영수증에서 형광펜 브랜드를 눌러 열어보세요.",
+                                   week=index.week, head_only=head_only)
+        body = render.brand_body(index, name, index.week, site)
+        ov = index.overviews.get(name)
+        bs = index.brands.get(name)
+        real_slug = (bs["slug"] if bs and bs["slug"] else (ov["slug"] if ov else slug))
+        title = f"{name} — GenRank.com AI 추천 순위·질문별 언급률 (측정 주 {index.week}) | 복붙 감별소"
+        desc = f"{name}의 GenRank.com AI 추천 카테고리 순위, 질문별 최근 4주 언급률, 함께 언급된 브랜드. 출처: GenRank.com."
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/brand-{real_slug}.png",
+                                                               f"/brand/{real_slug}")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, week=index.week, state=state)
+        self._html(200, html, head_only=head_only)
 
-    def _question(self, conn, slug: str, head_only: bool) -> None:
-        hits = queries.get_brand_for_question(conn, slug)
-        if not hits:
-            return self._not_found(conn, "이 질문의 기록이 없습니다. 이번 주 변동 근거에 실린 질문만 열려 있습니다.",
-                                   head_only=head_only)
-        body = render.question_body(slug, hits, self._site_url())
-        self._html(200, body, head_only=head_only)
+    def _question(self, index, site: str, slug: str, state: str, head_only: bool) -> None:
+        out = render.question_body(index, slug, index.week)
+        if out is None:
+            return self._not_found("이 질문의 기록이 없습니다. 영수증의 표면 지문·경보 배지에서 질문을 열어보세요.",
+                                   week=index.week, head_only=head_only)
+        body, title, desc = out
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/question-{slug}.png",
+                                                               f"/question/{slug}")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, week=index.week, state=state)
+        self._html(200, html, head_only=head_only)
 
-    # ---------------------------------------------------------- POST /subscribe
+    def _status(self, index, conn, site: str, state: str, head_only: bool) -> None:
+        body = render.status_body(index, conn, index.week, state=state)
+        title = "데이터 출처·상태 — 복붙 감별소"
+        desc = (f"복붙 감별소가 읽는 GenRank.com 공개 API v2 데이터(측정 주 {index.week})와 저장 범위, "
+                "빈 결과·지연·오류 상태 재현 경로.")
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, "/og/status.png", "/status")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, active="status", week=index.week, state=state)
+        self._html(200, html, head_only=head_only)
+
+    # ---------------------------------------------------------- POST /sleuth
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
         path = urllib.parse.unquote(parsed.path)
-        if path != "/subscribe":
+        if path not in ("/sleuth", "/sleuth/"):
             return self._send(405, b"method not allowed", "text/plain; charset=utf-8", cache="no-store")
         try:
             length = int(self.headers.get("Content-Length") or 0)
             length = max(0, min(length, 64 * 1024))
             raw = self.rfile.read(length).decode("utf-8", "replace")
             form = urllib.parse.parse_qs(raw, keep_blank_values=True)
-            chosen = form.get("cat", [])
-            nxt = (form.get("next", ["/"])[0] or "/").strip()
-            if not nxt.startswith("/") or nxt.startswith("//"):
-                nxt = "/"
-            conn = self._conn()
-            try:
-                dbm.init_db(conn)
-                valid = {r["key"] for r in conn.execute("SELECT key FROM categories").fetchall()}
-                chosen = [c for c in dict.fromkeys(chosen) if c in valid]
-            finally:
-                conn.close()
-            value = urllib.parse.quote(",".join(chosen), safe="")
-            sep = "&" if "?" in nxt else "?"
-            location = f"{nxt}{sep}saved=1"
-            cookie = f"{COOKIE_NAME}={value}; Path=/; Max-Age={COOKIE_MAX_AGE}; SameSite=Lax; HttpOnly"
-            self._redirect(location, 303, {"Set-Cookie": cookie})
+            text = (form.get("text", [""])[0] or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+            text = text[:sleuth.MAX_TEXT_LEN]
+            if not text:
+                return self._redirect("/?state=empty", 303)
+            token = sleuth.encode_receipt_id(text)
+            return self._redirect(f"/r/{token}", 303)
         except Exception:
             traceback.print_exc()
             self._send(400, b"bad request", "text/plain; charset=utf-8", cache="no-store")
 
-    # -------------------------------------------------------------- resources
+    # -------------------------------------------------------------- static
     def _serve_static(self, path: str, head_only: bool) -> None:
         rel = path[len("/static/"):]
-        if ".." in rel or "/" in rel:
+        if ".." in rel or "/" in rel or "\\" in rel:
             return self._send(404, b"not found", "text/plain; charset=utf-8", cache="no-store")
         f = STATIC_DIR / rel
         if not f.is_file():
@@ -311,156 +356,125 @@ class Handler(BaseHTTPRequestHandler):
         ctype = MIME.get(f.suffix, "application/octet-stream")
         self._send(200, f.read_bytes(), ctype, cache="public, max-age=300", head_only=head_only)
 
-    def _serve_audio(self, path: str, head_only: bool) -> None:
-        name = path[len("/audio/"):]
-        if ".." in name or "/" in name:
-            return self._send(404, b"not found", "text/plain; charset=utf-8", cache="no-store")
-        f = next((d / name for d in (AUDIO_DIR, ASSET_AUDIO_DIR) if (d / name).is_file()), None)
-        if f is None:
-            return self._send(404, b"audio not ready", "text/plain; charset=utf-8", cache="no-store", head_only=head_only)
-        data = f.read_bytes()
-        total = len(data)
-        cache = "public, max-age=300"
-        rng = self.headers.get("Range")
-        if rng:
-            parsed = self._parse_range(rng, total)
-            if parsed is None:
-                return self._send(416, b"", "audio/mpeg", cache="no-store",
-                                  extra_headers={"Accept-Ranges": "bytes", "Content-Range": f"bytes */{total}"},
-                                  head_only=head_only)
-            start, end = parsed
-            return self._send(206, data[start:end + 1], "audio/mpeg", cache=cache,
-                              extra_headers={"Accept-Ranges": "bytes",
-                                             "Content-Range": f"bytes {start}-{end}/{total}"},
-                              head_only=head_only)
-        self._send(200, data, "audio/mpeg", cache=cache, extra_headers={"Accept-Ranges": "bytes"},
-                   head_only=head_only)
-
-    @staticmethod
-    def _parse_range(header: str, total: int) -> tuple[int, int] | None:
-        """Single 'bytes=' range (what <audio> sends while seeking); None when unsatisfiable."""
-        unit, _, spec = header.strip().partition("=")
-        if unit.lower() != "bytes" or "," in spec:
-            return None
-        start_s, sep, end_s = spec.strip().partition("-")
-        if not sep:
-            return None
-        try:
-            if start_s == "":
-                suffix = int(end_s)
-                if suffix <= 0:
-                    return None
-                start, end = max(0, total - suffix), total - 1
-            else:
-                start = int(start_s)
-                end = int(end_s) if end_s else total - 1
-        except ValueError:
-            return None
-        if total == 0 or start < 0 or start >= total or end < start:
-            return None
-        return start, min(end, total - 1)
-
-    def _serve_og(self, conn, path: str, head_only: bool) -> None:
+    # ------------------------------------------------------------------ OG
+    def _serve_og(self, index, path: str, head_only: bool) -> None:
         name = path[len("/og/"):]
-        if not name.endswith(".png"):
+        if not name.endswith(".png") or "/" in name:
             return self._send(404, b"not found", "text/plain; charset=utf-8", cache="no-store")
         stem = name[:-4]
-        week_label = ""
+        week = index.week
+        footer = f"출처: GenRank.com · 측정 주 {week}"
         try:
-            if stem == "default":
-                card = og.render_card("일요일 출근 전 60초 · 주간 라디오", "1위가 바뀐 카테고리만, 60초로.",
-                                      "GenRank.com 주간 측정에서 1위 변동만 골라 전하는 라디오", "", "출처: GenRank.com")
-            elif stem.startswith("episode-"):
-                week = stem[len("episode-"):]
-                ep = queries.get_episode(conn, week)
-                if not ep:
-                    raise KeyError(week)
-                card = og.render_card(f"측정 주 {week} · 제{int(week_code(week).split('-')[1])}주 · AI 추천",
-                                      ep.get("heading") or ep["title"],
-                                      " · ".join(f["new_leader_name"] for f in queries.get_flips(conn, week)[:3]),
-                                      f"{week} 측정")
+            if stem == "home":
+                card = og.render_card(f"측정 주 {week} · 문장 포렌식 영수증",
+                                      "친구가 카톡으로 보낸 그 추천, AI 복붙임?",
+                                      "추천 문장을 붙여넣으면 형광펜·검거 도장·되묻기 질문 3줄 영수증",
+                                      None, None, "red", footer)
+            elif stem == "status":
+                card = og.render_card(f"측정 주 {week} · 데이터 출처", "복붙 감별소 데이터 출처·상태",
+                                      "GenRank.com 공개 API v2 · 561개 카테고리 TOP3 · 추적 10곳 TOP10 · 6개 브랜드 표면 언급",
+                                      None, None, "green", footer)
+            elif stem.startswith("state-"):
+                st = stem[len("state-"):]
+                if st not in STATES:
+                    raise KeyError(stem)
+                st_title, _, _ = render.STATE_META[st]
+                label = {"empty": "매칭 0건", "slow": "지연 400ms+", "error": "오류 폴백"}[st]
+                card = og.render_card(f"상태 재현 · ?state={st}", st_title, st_title and "" or "저장된 공개 시드로 표시",
+                                      label, None, {"empty": "gray", "slow": "amber", "error": "red"}[st], footer)
+            elif stem.startswith("sample-"):
+                n = int(stem[len("sample-"):])
+                s = sleuth.SAMPLE_BY_N[n]
+                r = sleuth.analyze(index, s["text"])
+                card = og.render_card(f"샘플 {n} · {s['label']}", s["text"], "",
+                                      r["stamp"]["label"], r["stamp"]["score"],
+                                      og.receipt_stamp_color(r["stamp"]["kind"]), footer)
+            elif stem.startswith("receipt-"):
+                token = stem[len("receipt-"):]
+                text = sleuth.decode_receipt_id(token)
+                if text is None:
+                    raise KeyError(stem)
+                r = sleuth.analyze(index, text)
+                kicker = f"검거 영수증 · 측정 주 {week} · 순열 복붙 지수 {r['echo']}/100"
+                card = og.render_card(kicker, text, "",
+                                      r["stamp"]["label"], r["stamp"]["score"],
+                                      og.receipt_stamp_color(r["stamp"]["kind"]), footer)
             elif stem.startswith("category-"):
                 key = stem[len("category-"):]
-                data = queries.get_category(conn, key)
-                if not data:
-                    raise KeyError(key)
-                cat = data["category"]
-                f = data.get("flip")
-                sub = (f"{f['prev_leader_name'] or '신규'} → {f['new_leader_name']}" if f
-                       else f"1위 {data['rankings'][0]['entity_name'] if data['rankings'] else '—'} 유지")
-                card = og.render_card(f"측정 주 {data.get('week') or '—'} · 카테고리",
-                                      cat.get("name_ko") or key, sub, f"{data.get('week') or ''} 측정")
+                cat = index.categories.get(key)
+                if not cat or not cat["ranked"]:
+                    raise KeyError(stem)
+                top = cat["ranked"][0]
+                sub = " · ".join(f"{r['rank']}위 {r['name']} {render.num(r['score'])}" for r in cat["ranked"][:3])
+                card = og.render_card(f"측정 주 {week} · 카테고리 · TOP{len(cat['ranked'])}", cat["name"], sub,
+                                      None, None, "red", footer)
             elif stem.startswith("brand-"):
                 slug = stem[len("brand-"):]
-                b = queries.get_brand(conn, slug)
-                if not b:
+                bname = None
+                for n_, b in index.brands.items():
+                    if b["slug"] == slug or n_ == slug:
+                        bname = n_
+                        break
+                if bname is None:
+                    for n_, ov in index.overviews.items():
+                        if ov["slug"] == slug or n_ == slug:
+                            bname = n_
+                            break
+                if bname is None:
                     raise KeyError(slug)
-                ev = b.get("evidence") or {}
-                qs = ev.get("questions") or []
-                sub = (f"질문 '{qs[0]['text']}' 4주 답변 언급률 {render.pct(qs[0].get('inclusion_rate_4w'))}" if qs else "")
-                card = og.render_card(f"측정 주 {b.get('week_start') or '—'} · 브랜드", b["name"], sub,
-                                      f"{b.get('week_start') or ''} 측정")
+                recs = index.brands[bname]["records"] if bname in index.brands else []
+                sub = " · ".join(f"{r['category_name']} {r['rank']}위" for r in recs[:3])
+                ov = index.overviews.get(bname)
+                if ov and ov["top_question"]:
+                    sub = (sub + " · " if sub else "") + f"‘{ov['top_question']['text']}’ 4주 언급률 " + \
+                          render.pct_txt(ov["top_question"].get("inclusion_rate_4w"))
+                card = og.render_card(f"측정 주 {week} · 브랜드", bname, sub, None, None, "red", footer)
             elif stem.startswith("question-"):
                 slug = stem[len("question-"):]
-                hits = queries.get_brand_for_question(conn, slug)
-                if not hits:
+                items = []
+                qt = None
+                for oname, ov in index.overviews.items():
+                    for q in ov["questions"]:
+                        if q["slug"] == slug:
+                            qt = q["text"]
+                            items.append(f"{oname} {render.pct_txt(q.get('inclusion_rate_4w'))}")
+                if qt is None:
                     raise KeyError(slug)
-                q = hits[0]["question"]
-                card = og.render_card(f"측정 주 {hits[0].get('week_start') or '—'} · 질문",
-                                      f"“{q.get('text')}”",
-                                      " · ".join(f"{h['entity_name']} {render.pct(h['question'].get('inclusion_rate_4w'))}" for h in hits[:3]),
-                                      f"{hits[0].get('week_start') or ''} 측정")
+                card = og.render_card(f"측정 주 {week} · 질문", f"“{qt}”", " · ".join(items[:3]),
+                                      None, None, "red", footer)
             else:
                 raise KeyError(stem)
-        except KeyError:
+        except (KeyError, ValueError):
             return self._send(404, b"not found", "text/plain; charset=utf-8", cache="no-store")
         self._send(200, card, "image/png", cache="public, max-age=300", head_only=head_only)
 
-    def _ics(self, conn) -> str:
-        """Weekly Sunday reminder as a calendar file (no account needed)."""
-        from datetime import date, timedelta
-        week = queries.latest_week(conn) or date.today().isoformat()
-        try:
-            nxt = date.fromisoformat(week) + timedelta(days=7)
-        except ValueError:
-            nxt = date.today() + timedelta(days=(6 - date.today().weekday()) % 7)
-        ymd = nxt.strftime("%Y%m%d")
-        site = self._site_url()
-        return ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Weekly Flip Radio//KO\r\nCALSCALE:GREGORIAN\r\n"
-                "BEGIN:VEVENT\r\nUID:weekly-flip-radio@wfr\r\n"
-                "DTSTART;TZID=Asia/Seoul:" + ymd + "T073000\r\n"
-                "DTEND;TZID=Asia/Seoul:" + ymd + "T074500\r\n"
-                "RRULE:FREQ=WEEKLY;BYDAY=SU\r\n"
-                "SUMMARY:Weekly Flip Radio — AI 추천 1위가 바뀐 카테고리 60초\r\n"
-                "DESCRIPTION:GenRank.com 주간 측정에서 AI 추천 1위가 바뀐 카테고리만 듣는 60초 라디오. 출처: GenRank.com\r\n"
-                "URL:" + site + "/\r\n"
-                "BEGIN:VALARM\r\nTRIGGER:-PT10M\r\nACTION:DISPLAY\r\nDESCRIPTION:Weekly Flip Radio\r\nEND:VALARM\r\n"
-                "END:VEVENT\r\nEND:VCALENDAR\r\n")
-
-    def _sitemap(self, conn, head_only: bool) -> None:
-        eps = queries.list_episodes(conn)
-        keys = [r["category_key"] for r in conn.execute("SELECT DISTINCT category_key FROM rankings ORDER BY category_key")]
-        brands = [r["slug"] for r in conn.execute("SELECT slug FROM entity_overviews WHERE slug IS NOT NULL")]
-        qs = set()
-        for r in conn.execute("SELECT payload FROM entity_overviews"):
-            import json
-            for q in json.loads(r["payload"]).get("questions") or []:
-                if q.get("slug"):
-                    qs.add(q["slug"])
-        body = render.sitemap(eps, keys, brands, sorted(qs), self._site_url())
-        self._send(200, body.encode("utf-8"), "application/xml; charset=utf-8", cache="public, max-age=300",
-                   head_only=head_only)
+    # -------------------------------------------------------------- sitemap
+    def _sitemap(self, index, site: str, head_only: bool) -> None:
+        base = site.rstrip("/")
+        urls = [f"{base}/", f"{base}/status"]
+        for s in sleuth.SAMPLES:
+            urls.append(f"{base}/sample/{s['n']}")
+            urls.append(f"{base}/r/{sleuth.encode_receipt_id(s['text'])}")
+        seen = set()
+        for key, cat in index.categories.items():
+            if cat["ranked"] and key not in seen:
+                seen.add(key)
+                urls.append(f"{base}/category/{key}")
+        for oname, ov in index.overviews.items():
+            if ov["slug"]:
+                urls.append(f"{base}/brand/{ov['slug']}")
+            for q in ov["questions"]:
+                if q.get("slug") and q["slug"] not in seen:
+                    seen.add(q["slug"])
+                    urls.append(f"{base}/question/{q['slug']}")
+        self._send(200, render.sitemap(urls).encode("utf-8"), "application/xml; charset=utf-8",
+                   cache="public, max-age=300", head_only=head_only)
 
     def log_message(self, fmt, *args):  # concise access log
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
 
 def bind_from_env(environ=None) -> tuple[str, int]:
-    """Host/port defaults from the environment.
-
-    Hosting platforms (Render) inject PORT and expect 0.0.0.0; locally the server stays on
-    127.0.0.1. PORT wins over WFR_PORT; with neither set the default is 8000.
-    """
     env = os.environ if environ is None else environ
     raw_port = (env.get("PORT") or env.get("WFR_PORT") or "8000").strip()
     try:
@@ -475,18 +489,17 @@ def bind_from_env(environ=None) -> tuple[str, int]:
 
 def main(argv=None) -> int:
     default_host, default_port = bind_from_env()
-    ap = argparse.ArgumentParser(description="Weekly Flip Radio SSR server")
+    ap = argparse.ArgumentParser(description="복붙 감별소 SSR server")
     ap.add_argument("--host", default=default_host)
     ap.add_argument("--port", type=int, default=default_port)
     ap.add_argument("--db", default=None, help="SQLite path (default: $WFR_DB or data/flips.db)")
     args = ap.parse_args(argv)
     Handler.db_file = dbm.db_path(args.db)
-    # Ephemeral hosts (Render free) start with no data/flips.db: rebuild it from the public seed.
     if dbm.seed_database(Handler.db_file):
         print(f"[seed] initialized {Handler.db_file} from {dbm.SEED_PATH}", flush=True)
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     httpd.daemon_threads = True
-    print(f"Weekly Flip Radio SSR server on http://{args.host}:{args.port} (db={Handler.db_file})", flush=True)
+    print(f"복붙 감별소 SSR server on http://{args.host}:{args.port} (db={Handler.db_file})", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

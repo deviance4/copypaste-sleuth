@@ -1,97 +1,82 @@
 #!/usr/bin/env python3
-"""Records the Weekly Flip Radio demo video source from the live deployment.
+"""Records the 복붙 감별소 demo video source from the live deployment (Playwright).
 
-Drives the public site with headless Chromium (Playwright) the way a person
-would — presses play on the 55.87-second broadcast, scrolls the six flip cards
-as the captions advance, opens a category and a brand page, subscribes to two
-categories, views the ?only=subs filter and /status — and records the screen
-at 1920x1080 / 25fps.
+Drives https://weekly-flip-radio.onrender.com the way a person would:
+  first screen hook → sample receipt → paste a Kakao-style recommendation →
+  검거 영수증 (형광펜·도장·순열 복붙 지수·표면 지문·경보 배지·브랜드) →
+  되묻기 질문 3줄 복사(토스트) → 동시 언급·대안 열기 → 영수증 OG 이미지 →
+  빈 결과/오류 상태 → 카테고리 원문 링크 → 모바일 390×844 화면 →
+  /status (데이터 출처·키 격리·상태 링크).
 
   python3 scripts/demo_video.py --url https://weekly-flip-radio.onrender.com --out scratch/demo
 
-Requires: pip install playwright && python3 -m playwright install chromium
-
-Output (in --out):
-  <hash>.webm   screen recording (VP9, 1920x1080, 25 fps)
-  events.json   wall-clock timestamps of key steps (click_play, audio_end, ...)
-                — used to start the real TTS audio at the play click when the
-                recording is mixed with assets/audio/2026-12-27.mp3 via ffmpeg.
-
-The page overlay (cursor, click ripple, bottom caption bar) is injected by this
-script only for the recording; the site itself has no such overlay.
+Requires: pip install playwright && python3 -m playwright install chromium; ffmpeg/ffprobe.
+Output: <out>/final-1080p.mp4 (1920×1080 · 25fps · H.264) + raw webm recordings + cards.
+The cursor / click ripple / bottom caption bar are recording-only overlays injected by
+this script; the site itself has no such overlay.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import pathlib
+import subprocess
+import sys
 import time
 
-from playwright.sync_api import sync_playwright
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
-ZOOM = "1.25"
-BASE = ""
-REC = pathlib.Path("scratch/demo")
-
-INIT_JS = r"""
+CAPTION_JS = r"""
 (function () {
-  if (window.__wfrInit) return;
-  window.__wfrInit = true;
-
+  if (window.__sleuthInit) return;
+  window.__sleuthInit = true;
   function build() {
-    if (document.getElementById('__wfr_overlay')) return;
+    if (document.getElementById('__cap_root')) return;
     const root = document.createElement('div');
-    root.id = '__wfr_overlay';
+    root.id = '__cap_root';
     root.innerHTML = `
-      <div id="__wfr_cap" style="position:fixed;left:0;right:0;bottom:0;height:64px;background:rgba(28,25,23,0.95);color:#F4EFE6;z-index:2147483640;display:flex;align-items:center;justify-content:space-between;padding:0 44px;font-family:'Noto Sans CJK KR','Noto Sans KR',sans-serif;font-size:25px;letter-spacing:-0.01em;opacity:0;transition:opacity .3s ease;pointer-events:none;">
+      <div id="__cap" style="position:fixed;left:0;right:0;bottom:0;height:68px;background:rgba(22,21,19,0.95);color:#FBF8F1;z-index:2147483640;display:flex;align-items:center;justify-content:space-between;padding:0 44px;font-family:'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',sans-serif;font-size:27px;letter-spacing:-0.01em;opacity:0;transition:opacity .25s ease;pointer-events:none;">
         <div style="display:flex;align-items:center;gap:16px;white-space:nowrap;overflow:hidden;">
-          <span id="__wfr_cap_n" style="font-family:'Noto Sans Mono CJK KR',monospace;font-size:18px;color:#F4EFE6;background:#B4472A;padding:5px 12px;border-radius:2px;letter-spacing:.04em;"></span>
-          <span id="__wfr_cap_t"></span>
+          <span id="__cap_n" style="font-family:Menlo,Consolas,monospace;font-size:18px;color:#161513;background:#FFE27A;padding:4px 12px;border-radius:2px;letter-spacing:.04em;"></span>
+          <span id="__cap_t"></span>
         </div>
-        <div style="font-family:'Noto Sans Mono CJK KR',monospace;font-size:17px;color:#C9BFAD;white-space:nowrap;">라이브 · weekly-flip-radio.onrender.com</div>
+        <div style="font-family:Menlo,Consolas,monospace;font-size:17px;color:#C9BFAD;white-space:nowrap;">라이브 · weekly-flip-radio.onrender.com</div>
       </div>
-      <div id="__wfr_ripple" style="position:fixed;z-index:2147483641;pointer-events:none;border:3px solid #B4472A;border-radius:50%;opacity:0;width:56px;height:56px;left:-100px;top:-100px;"></div>
-      <div id="__wfr_cur" style="position:fixed;left:1700px;top:900px;z-index:2147483642;pointer-events:none;margin-left:-5px;margin-top:-3px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));">
-        <svg width="38" height="42" viewBox="0 0 26 28"><path d="M3 2 L3 22.5 L8.6 17.3 L12.2 25.4 L15.6 23.8 L12 15.9 L20 15.6 Z" fill="#F4EFE6" stroke="#1C1917" stroke-width="1.7" stroke-linejoin="round"/></svg>
+      <div id="__ripple" style="position:fixed;z-index:2147483641;pointer-events:none;border:3px solid #C22B2B;border-radius:50%;opacity:0;width:56px;height:56px;left:-100px;top:-100px;"></div>
+      <div id="__cur" style="position:fixed;left:1700px;top:900px;z-index:2147483642;pointer-events:none;margin-left:-5px;margin-top:-3px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));">
+        <svg width="38" height="42" viewBox="0 0 26 28"><path d="M3 2 L3 22.5 L8.6 17.3 L12.2 25.4 L15.6 23.8 L12 15.9 L20 15.6 Z" fill="#FBF8F1" stroke="#161513" stroke-width="1.7" stroke-linejoin="round"/></svg>
       </div>`;
     document.documentElement.appendChild(root);
-    document.documentElement.style.scrollBehavior = 'auto';
-    const cur = root.querySelector('#__wfr_cur');
+    const cur = root.querySelector('#__cur');
     document.addEventListener('mousemove', function (e) {
-      cur.style.left = e.clientX + 'px';
-      cur.style.top = e.clientY + 'px';
+      cur.style.left = e.clientX + 'px'; cur.style.top = e.clientY + 'px';
     }, true);
     document.addEventListener('mousedown', function (e) {
-      const r = root.querySelector('#__wfr_ripple');
-      r.style.transition = 'none';
-      r.style.left = (e.clientX - 28) + 'px';
-      r.style.top = (e.clientY - 28) + 'px';
-      r.style.opacity = '0.75';
-      r.style.transform = 'scale(0.35)';
+      const r = root.querySelector('#__ripple');
+      r.style.transition = 'none'; r.style.left = (e.clientX - 28) + 'px'; r.style.top = (e.clientY - 28) + 'px';
+      r.style.opacity = '0.8'; r.style.transform = 'scale(0.35)';
       requestAnimationFrame(function () {
         r.style.transition = 'transform .5s ease-out, opacity .5s ease-out';
-        r.style.transform = 'scale(1.3)';
-        r.style.opacity = '0';
+        r.style.transform = 'scale(1.3)'; r.style.opacity = '0';
       });
     }, true);
-    window.__wfrApplyCap && window.__wfrApplyCap();
+    window.__applyCap && window.__applyCap();
   }
-
-  window.__wfrCap = function (n, t) {
-    window.__wfrPendingCap = [n, t];
-    window.__wfrApplyCap && window.__wfrApplyCap();
+  window.__cap = function (n, t) {
+    window.__pendingCap = [n, t];
+    window.__applyCap && window.__applyCap();
   };
-  window.__wfrApplyCap = function () {
-    const p = window.__wfrPendingCap;
-    const cap = document.getElementById('__wfr_cap');
+  window.__applyCap = function () {
+    const p = window.__pendingCap, cap = document.getElementById('__cap');
     if (!p || !cap) return;
-    cap.querySelector('#__wfr_cap_n').textContent = p[0];
-    cap.querySelector('#__wfr_cap_t').textContent = p[1];
+    cap.querySelector('#__cap_n').textContent = p[0];
+    cap.querySelector('#__cap_t').textContent = p[1];
     cap.style.opacity = '1';
   };
-  window.__wfrScrollTo = function (y, dur) {
+  window.__smoothTo = function (y, dur) {
     return new Promise(function (resolve) {
-      document.documentElement.style.scrollBehavior = 'auto';
-      const startY = window.scrollY;
-      const t0 = performance.now();
+      const startY = window.scrollY, t0 = performance.now();
       const ease = function (t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
       function step(now) {
         const p = Math.min(1, (now - t0) / (dur * 1000));
@@ -101,317 +86,319 @@ INIT_JS = r"""
       requestAnimationFrame(step);
     });
   };
-  window.__wfrZoom = function (z) { if (document.body) document.body.style.zoom = z; };
-
+  window.__scrollToSel = function (sel, offset) {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const top = el.getBoundingClientRect().top + window.scrollY - (offset || 120);
+    return Math.max(0, Math.min(top, document.documentElement.scrollHeight - window.innerHeight));
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
   else build();
 })();
 """
 
-events = {"t_page": None}
 
-cur_x, cur_y = 1700.0, 900.0
-
-
-def ts(name, page=None):
-    events[name] = time.time()
-    if page is not None:
-        try:
-            events[name + "_audio"] = page.evaluate("() => { const a = document.getElementById('wfr-audio'); return a ? a.currentTime : null; }")
-        except Exception:
-            pass
+def run(cmd: list[str]) -> None:
+    print("$", " ".join(str(c) for c in cmd)[:220], flush=True)
+    subprocess.run(cmd, check=True)
 
 
-def zoom(page):
-    page.evaluate("(z) => { if (document.body) document.body.style.zoom = z; }", ZOOM)
+def card_png(path: pathlib.Path, kicker: str, title: str, sub: str, stamp: str | None = None,
+             stamp_color=(194, 43, 43)) -> None:
+    from PIL import Image, ImageDraw
+    from server import og as ogmod
+    img = Image.new("RGB", (1920, 1080), (251, 248, 241))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, 1920, 18], fill=(22, 21, 19))
+    d.text((120, 70), "복붙 감별소", font=ogmod._font(ogmod.MONO, 44), fill=(22, 21, 19))
+    d.text((1920 - 120 - 330, 76), "검거 영수증", font=ogmod._font(ogmod.MONO, 36), fill=(88, 81, 72))
+    d.line([120, 150, 1800, 150], fill=(210, 200, 184), width=3)
+    d.text((120, 210), kicker, font=ogmod._font(ogmod.MONO, 36), fill=(194, 43, 43))
+    font, lines, size = ogmod._fit(d, title, ogmod.SERIF, 1680, 3, 116, 64)
+    y = 290
+    for ln in lines:
+        d.text((120, y), ln, font=font, fill=(22, 21, 19))
+        y += int(size * 1.24)
+    if sub:
+        sf = ogmod._font(ogmod.SANS, 42)
+        y = max(y + 30, 780)
+        for ln in ogmod._wrap(d, sub, sf, 1680)[:3]:
+            d.text((120, y), ln, font=sf, fill=(88, 81, 72))
+            y += 58
+    if stamp:
+        layer = ogmod._stamp_layer(stamp, None, stamp_color)
+        layer = layer.resize((int(layer.width * 1.7), int(layer.height * 1.7)))
+        img.paste(layer, (1920 - 120 - layer.width, 760), layer)
+    d.line([120, 1000, 1800, 1000], fill=(210, 200, 184), width=3)
+    d.text((120, 1022), "출처: GenRank.com · 측정 주 2026-12-27", font=ogmod._font(ogmod.MONO, 30), fill=(22, 21, 19))
+    img.save(path, format="PNG")
 
 
-def cap(page, n, t):
-    page.evaluate("([n, t]) => window.__wfrCap(n, t)", [n, t])
+def args_url(_=None):
+    return _BASE_URL
 
 
-def doc_top(page, sel):
-    return page.evaluate(
-        "(s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return r.top + window.scrollY; }",
-        sel,
-    )
+_BASE_URL = ""
 
 
-def rect(page, sel):
-    return page.evaluate(
-        "(s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2, top: r.top, h: r.height}; }",
-        sel,
-    )
+class Driver:
+    def __init__(self, page, label: str, notes: list[str]):
+        self.page = page
+        self.label = label
+        self.notes = notes
+        self.x, self.y = 1500.0, 860.0
+        page.add_init_script(CAPTION_JS)
 
+    def cap(self, n: str, t: str) -> None:
+        self.notes.append(f"{time.time():.2f} [{self.label}] {n} {t}")
+        self.page.evaluate("([n, t]) => window.__cap && window.__cap(n, t)", [n, t])
 
-def ensure_visible(page, sel, lo=130, hi=920, dur=0.45):
-    r = rect(page, sel)
-    if r is None:
-        raise RuntimeError("missing element " + sel)
-    if r["y"] < lo or r["y"] > hi:
-        top = doc_top(page, sel)
-        target = max(0, min(max_scroll(page), top - 430))
-        scroll(page, target, dur)
-        time.sleep(0.12)
-        r = rect(page, sel)
-    return r
+    def move(self, x: float, y: float, dur: float = 0.6) -> None:
+        steps = max(1, int(dur / 0.02))
+        x0, y0 = self.x, self.y
+        for i in range(1, steps + 1):
+            p = i / steps
+            e = p * p * (3 - 2 * p)
+            self.page.mouse.move(x0 + (x - x0) * e, y0 + (y - y0) * e)
+            time.sleep(0.02)
+        self.x, self.y = x, y
 
-
-def scroll(page, y, dur=0.7):
-    page.evaluate("([y, d]) => window.__wfrScrollTo(y, d)", [float(y), float(dur)])
-
-
-def max_scroll(page):
-    return page.evaluate("() => document.documentElement.scrollHeight - window.innerHeight")
-
-
-def move(page, x, y, dur=0.7, tick=0.02):
-    global cur_x, cur_y
-    x0, y0 = cur_x, cur_y
-    steps = max(1, int(dur / tick))
-    for i in range(1, steps + 1):
-        p = i / steps
-        e = p * p * (3 - 2 * p)  # smoothstep
-        cx = x0 + (x - x0) * e
-        cy = y0 + (y - y0) * e
-        page.mouse.move(cx, cy)
-        cur_x, cur_y = cx, cy
-        time.sleep(tick)
-
-
-def click(page):
-    page.mouse.down()
-    time.sleep(0.07)
-    page.mouse.up()
-
-
-def wait_audio(page, t, timeout=90.0):
-    t0 = time.time()
-    while True:
-        st = page.evaluate("() => { const a = document.getElementById('wfr-audio'); return a ? [a.currentTime, a.ended] : [0, false]; }")
-        if st[0] >= t or st[1] or (time.time() - t0) > timeout:
-            return st[0]
-        time.sleep(0.04)
-
-
-def after_nav(page, url_glob, timeout=40000):
-    page.wait_for_url(url_glob, timeout=timeout)
-    page.wait_for_load_state("load", timeout=timeout)
-    time.sleep(0.15)
-    zoom(page)
-    time.sleep(0.1)
-
-
-def main():
-    ap = argparse.ArgumentParser(description="Record the Weekly Flip Radio demo flow from the live site")
-    ap.add_argument("--url", default="https://weekly-flip-radio.onrender.com")
-    ap.add_argument("--out", default="scratch/demo")
-    args = ap.parse_args()
-    global BASE, REC
-    BASE = args.url.rstrip("/")
-    REC = pathlib.Path(args.out)
-    REC.mkdir(parents=True, exist_ok=True)
-    for old in REC.glob("*.webm"):
-        old.unlink()
-    try:
-        _run()
-    finally:
-        (REC / "events.json").write_text(json.dumps(events, indent=1))
-        t0 = events.get("t_page") or time.time()
-        for k, v in events.items():
-            if isinstance(v, (int, float)) and k != "t_page" and not k.endswith("_audio"):
-                aud = events.get(k + "_audio")
-                extra = f"  (audio={aud})" if isinstance(aud, (int, float)) and aud >= 0 else ""
-                print(f"{k:16s} {v - t0:7.2f}s{extra}", flush=True)
-
-
-def _run():
-    with sync_playwright() as p:
-        browser = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
-        ctx = browser.new_context(
-            viewport={"width": 1920, "height": 1080},
-            device_scale_factor=1,
-            record_video_dir=str(REC),
-            record_video_size={"width": 1920, "height": 1080},
-        )
-        ctx.add_init_script(INIT_JS)
-        page = ctx.new_page()
-        events["t_page"] = time.time()
-
-        page.goto(BASE + "/", wait_until="load", timeout=60000)
-        time.sleep(0.3)
-        events["t_loaded"] = time.time()
-        zoom(page)
-        time.sleep(0.5)
-
-        # ---------- S1: home, intro caption, move to play ----------
-        cap(page, "01 홈", "이번 주 AI 추천 1위가 바뀐 6곳 — 열면 바로 재생할 수 있는 라디오 콘솔")
-        time.sleep(0.85)
-        play = rect(page, "#play")
-        move(page, play["x"], play["y"], 0.55)
+    def click_sel(self, sel: str, wait: float = 1.0, settle: str | None = "domcontentloaded") -> None:
+        box = self.page.evaluate(
+            "(s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }",
+            sel)
+        if not box:
+            raise RuntimeError("missing selector " + sel)
+        self.move(box["x"], box["y"], 0.55)
+        self.page.mouse.click(box["x"], box["y"])
         time.sleep(0.15)
+        if settle:
+            self.page.wait_for_load_state(settle)
+        time.sleep(wait)
 
-        # ---------- S2: play -> 55.87s broadcast ----------
-        ts("pre_click")
-        click(page)
-        ts("click_play", page)
-        time.sleep(0.4)
-        ts("after_click", page)
-        cap(page, "02 재생", "60초 한국어 음성(55.87초)이 재생되고, 자막이 실측 타임스탬프에 맞춰 넘어갑니다")
+    def scroll_sel(self, sel: str, offset: int = 110, dur: float = 0.8, wait: float = 1.6) -> None:
+        top = self.page.evaluate("(s) => window.__scrollToSel ? window.__scrollToSel(s, 110) : null", sel)
+        if top is None:
+            top = self.page.evaluate(
+                "(a) => { const e = document.querySelector(a.s); if (!e) return null; const r = e.getBoundingClientRect(); return Math.max(0, Math.min(r.top + window.scrollY - a.o, document.documentElement.scrollHeight - window.innerHeight)); }",
+                {"s": sel, "o": offset})
+        if top is None:
+            return
+        self.page.evaluate("([y, d]) => window.__smoothTo && window.__smoothTo(y, d)", [float(top), float(dur)])
+        time.sleep(dur + wait)
 
-        wait_audio(page, 5.4)
-        ts("flip1_start", page)
-        cap(page, "03 변동 카드", "공유기 — ipTIME BE3600plus가 8→5→3→1위 계단식 돌파, 0.13점 차")
-        t1 = doc_top(page, "#flip-products-electronics-networking")
-        scroll(page, t1 - 150, 0.9)
-        r = rect(page, "#flip-products-electronics-networking .flip-move")
-        move(page, r["x"], min(r["y"], 900), 0.6)
-        r = rect(page, "#flip-products-electronics-networking .finding")
-        move(page, r["x"], min(r["y"], 900), 0.9)
+    def scroll_y(self, y: float, dur: float = 0.8, wait: float = 1.2) -> None:
+        self.page.evaluate("([y, d]) => window.__smoothTo && window.__smoothTo(y, d)", [float(y), float(dur)])
+        time.sleep(dur + wait)
 
-        wait_audio(page, 15.7)
-        ts("flip2_start", page)
-        t2 = doc_top(page, "#flip-products-electronics-speakers")
-        scroll(page, t2 - 150, 0.8)
-        r = rect(page, "#flip-products-electronics-speakers .flip-move")
-        move(page, r["x"], min(r["y"], 900), 0.7)
 
-        wait_audio(page, 31.7)
-        ts("brief_start", page)
-        cap(page, "04 단신 4곳", "콘솔 게임 · 러닝화 · 주변기기 · 음악 앱 — 나머지 변동도 같은 카드 형식으로")
-        t3 = doc_top(page, "#flip-content-gaming-console")
-        scroll(page, t3 - 130, 0.8)
-        r = rect(page, "#flip-content-gaming-console .finding")
-        move(page, r["x"], min(r["y"], 880), 0.8)
+def record_desktop(browser, url: str, out: pathlib.Path, notes: list[str], pause_scale: float = 1.0):
+    global _BASE_URL
+    _BASE_URL = url
+    ctx = browser.new_context(viewport={"width": 1920, "height": 1080}, locale="ko-KR",
+                              record_video_dir=str(out / "raw"), record_video_size={"width": 1920, "height": 1080})
+    page = ctx.new_page()
+    page.set_default_timeout(120_000)
+    d = Driver(page, "desktop", notes)
+    t0 = time.time()
 
-        wait_audio(page, 36.4)
-        t5 = doc_top(page, "#flip-products-electronics-peripherals")
-        scroll(page, t5 - 130, 0.8)
-        r = rect(page, "#flip-products-electronics-peripherals .finding")
-        move(page, r["x"], min(r["y"], 880), 0.8)
+    d.cap("01", "첫 화면 — 아무것도 입력 안 해도 샘플 검거 영수증 3장이 열려 있다")
+    page.goto(url + "/", wait_until="networkidle", timeout=120_000)
+    time.sleep(0.6)
+    page.evaluate("() => window.__cap && window.__cap('01', '친구가 카톡으로 보낸 그 추천, AI 복붙임? — 입력창 + 샘플 3종')")
+    time.sleep(2.6)
+    d.move(820, 700, 0.6)
+    time.sleep(0.4)
 
-        wait_audio(page, 45.8)
-        ts("subscribe_start", page)
-        cap(page, "05 구독", "관심 카테고리를 구독하면 다음 주엔 그곳 변동만 먼저 — 이 브라우저 쿠키에 저장")
-        tsub = doc_top(page, "#subscribe")
-        scroll(page, tsub - 120, 0.9)
-        r = rect(page, "#subscribe .subs-actions")
-        move(page, r["x"], min(r["y"], 900), 0.8)
+    d.cap("02", "샘플 1 · 지인 카톡 — 형광펜 브랜드 + 「AI 복붙 의심 91%」 도장")
+    d.scroll_sel("#sample-1", 90, 0.9, 2.8)
+    d.move(1150, 690, 0.9)
+    time.sleep(0.8)
 
-        wait_audio(page, 51.8)
-        ts("footer_start", page)
-        cap(page, "06 출처", "출처: GenRank.com — 데이터마다 측정 주와 GenRank 원문 페이지 링크를 표기")
-        scroll(page, max_scroll(page), 0.9)
+    d.cap("03", "순열 복붙 지수 — 공유기 TOP10과 같은 순서 2/2 + 1·2위 0.13점 차 초박빙 (+10)")
+    d.scroll_sel("#sample-1 .cat-match", 260, 0.9, 2.8)
+    d.move(1250, 720, 0.8)
+    time.sleep(0.6)
 
-        wait_audio(page, 55.5)
-        ts("audio_end", page)
-        time.sleep(0.35)
+    d.cap("04", "표면 지문 1줄 · 경보 배지 — 6개 AI 비교표 없이 한 줄 + 실제 데이터 배지만")
+    d.scroll_sel("#sample-1 .badges", 430, 0.9, 2.8)
+    d.move(1100, 760, 0.8)
+    time.sleep(0.6)
 
-        # ---------- S3: category page ----------
-        ts("goto_cat", page)
-        cap(page, "07 카테고리", "카드를 눌러 근거 페이지로 — 질문별 언급률 · 함께 언급된 브랜드 · 4주 추이 · 상위 10 순위")
-        t1 = doc_top(page, "#flip-products-electronics-networking")
-        scroll(page, t1 - 150, 0.35)
-        time.sleep(0.2)
-        link = ensure_visible(page, "#flip-products-electronics-networking .flip-cat a", dur=0.35)
-        move(page, link["x"], link["y"], 0.4)
-        time.sleep(0.08)
-        click(page)
-        after_nav(page, "**/category/**")
-        ts("cat_loaded", page)
-        cap(page, "07 카테고리", "카드를 눌러 근거 페이지로 — 질문별 언급률 · 함께 언급된 브랜드 · 4주 추이 · 상위 10 순위")
-        time.sleep(0.55)
-        scroll(page, 640, 0.4)
-        move(page, 1150, 780, 0.5)
-        time.sleep(0.55)
-        scroll(page, 1180, 0.4)
-        time.sleep(0.65)
-        blk = ensure_visible(page, "a[href^='/brand/']", lo=200, hi=880, dur=0.35)
-        time.sleep(0.08)
-        move(page, blk["x"], blk["y"], 0.4)
-        time.sleep(0.08)
-        click(page)
-        after_nav(page, "**/brand/**")
-        ts("brand_loaded", page)
+    d.cap("05", "샘플 2 · 협찬 의심 블로그 — 러닝화 1·2·3위 그대로 나열 → 96%")
+    d.scroll_sel("#sample-2", 90, 1.0, 2.2)
+    d.scroll_sel("#sample-2 .stamp-row", 300, 0.8, 1.8)
 
-        # ---------- S4: brand page ----------
-        cap(page, "08 브랜드", "이 브랜드가 이름을 올린 카테고리와 최근 4주 순위 추이")
-        time.sleep(0.65)
-        scroll(page, 300, 0.4)
-        time.sleep(0.45)
-        scroll(page, 0, 0.35)
-        time.sleep(0.12)
-        nav = ensure_visible(page, "nav.nav a[href='/']", lo=20, hi=120, dur=0.3)
-        move(page, nav["x"], nav["y"], 0.35)
-        time.sleep(0.08)
-        click(page)
-        after_nav(page, BASE + "/")
-        ts("home2_loaded", page)
+    d.cap("06", "샘플 3 · 대행사 사내 툴 제안서 — Notion·Asana·피그마 → 일부 겹침 82%")
+    d.scroll_sel("#sample-3", 90, 1.0, 2.0)
+    d.scroll_sel("#sample-3 .stamp-row", 280, 0.8, 1.6)
 
-        # ---------- S5: subscribe -> saved ----------
-        cap(page, "09 구독", "관심 카테고리 2곳 선택 → 구독 저장 (로그인 없이 쿠키에 저장)")
-        time.sleep(0.45)
-        tsub = doc_top(page, "#subscribe")
-        scroll(page, tsub - 120, 0.55)
-        time.sleep(0.25)
-        cb1 = ensure_visible(page, "input[name=cat][value='products-electronics-networking']", lo=120, hi=900, dur=0.3)
-        move(page, cb1["x"], cb1["y"], 0.4)
-        time.sleep(0.08)
-        click(page)
-        time.sleep(0.25)
-        cb2 = ensure_visible(page, "input[name=cat][value='products-electronics-speakers']", lo=120, hi=900, dur=0.3)
-        move(page, cb2["x"], cb2["y"], 0.4)
-        time.sleep(0.08)
-        click(page)
-        time.sleep(0.25)
-        btn = ensure_visible(page, ".subs-form button[type=submit]", lo=120, hi=900, dur=0.3)
-        move(page, btn["x"], btn["y"], 0.4)
-        time.sleep(0.08)
-        click(page)
-        after_nav(page, "**saved=1**")
-        ts("saved_loaded", page)
+    # paste a real recommendation on the home form
+    d.cap("07", "내 문장 붙여넣기 — 공유기·러닝화·커피 추천을 입력하고 「검거하기」")
+    d.scroll_y(0, 0.9, 0.8)
+    text = "공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아. 커피는 스타벅스가 낫고."
+    box = page.evaluate("() => { const r = document.querySelector('#text').getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }")
+    d.move(box["x"], box["y"], 0.6)
+    page.click("#text")
+    page.keyboard.type(text, delay=26)
+    time.sleep(0.5)
+    d.click_sel("#sleuth-submit", wait=1.2, settle="load")
+    time.sleep(1.2)
 
-        # ---------- S6: saved banner -> only=subs ----------
-        cap(page, "09 구독", "구독을 저장했습니다 — 지금 2곳 구독 중")
-        time.sleep(0.5)
-        tsub = doc_top(page, "#subscribe")
-        scroll(page, tsub - 120, 0.5)
-        time.sleep(0.3)
-        cap(page, "10 내 구독만", "‘구독한 곳만 보기’ — 내 관심 카테고리만으로 방송을 다시 편성")
-        lnk = ensure_visible(page, "a[href='/?only=subs']", lo=120, hi=900, dur=0.3)
-        move(page, lnk["x"], lnk["y"], 0.4)
-        time.sleep(0.08)
-        click(page)
-        after_nav(page, "**only=subs**")
-        ts("onlysubs_loaded", page)
+    d.cap("08", "검거 영수증 — 형광펜 + 도장 + 순열 복붙 지수 (커피 0.05% 초박빙 배지까지)")
+    d.move(1180, 740, 0.8)
+    time.sleep(2.2)
+    d.scroll_sel(".cat-match", 210, 0.9, 2.6)
+    d.scroll_sel(".badges", 380, 0.9, 2.6)
 
-        # ---------- S7: only=subs page ----------
-        cap(page, "10 내 구독만", "관심 카테고리 2곳만 보고 있습니다 — 이번 주 변동 2건, 그 밖에 4건은 숨김")
-        time.sleep(0.55)
-        tf = doc_top(page, "#flips")
-        scroll(page, tf + 40, 0.5)
-        time.sleep(0.95)
-        scroll(page, 0, 0.35)
-        time.sleep(0.12)
-        nav = ensure_visible(page, "nav.nav a[href='/status']", lo=20, hi=120, dur=0.3)
-        move(page, nav["x"], nav["y"], 0.35)
-        time.sleep(0.08)
-        click(page)
-        after_nav(page, "**/status")
-        ts("status_loaded", page)
+    d.cap("09", "되묻기 질문 3줄 복사 → 토스트 「되묻기 질문 3줄을 복사했습니다」")
+    d.scroll_sel(".actions", 120, 0.9, 1.6)
+    d.click_sel('[data-copy="ask-r"]', wait=1.2, settle=None)
+    d.move(760, 690, 0.5)
+    time.sleep(1.5)
 
-        # ---------- S8: status page ----------
-        cap(page, "11 수집 상태", "주간 측정 실행 · 오늘의 API 사용 · 저장된 자료 — 요청 시 GenRank.com을 호출하지 않음")
-        time.sleep(0.5)
-        scroll(page, 560, 0.45)
-        time.sleep(0.95)
-        scroll(page, max_scroll(page), 0.45)
-        time.sleep(0.95)
-        ts("end", page)
+    d.cap("10", "동시 언급·대안 브랜드 열기 — 함께 언급 1위와 같은 카테고리 대안(GenRank 원문 링크)")
+    d.click_sel(".alts summary", wait=0.9, settle=None)
+    d.scroll_sel(".alts .alt-list", 330, 0.9, 2.4)
+    d.move(1200, 700, 0.8)
+    time.sleep(0.5)
 
-        ctx.close()
+    d.cap("11", "검거 영수증 공유 — 고유 주소 /r/{id} + 1200×630 동적 OG 이미지")
+    d.scroll_sel(".share-btns", 360, 0.8, 1.2)
+    og_href = page.evaluate("() => { const a = [...document.querySelectorAll('.share-btns a.btn')].find(x => (x.getAttribute('href') || '').startsWith('/og/receipt-')); return a ? a.getAttribute('href') : null; }")
+    box = page.evaluate("() => { const a = [...document.querySelectorAll('.share-btns a.btn')].find(x => (x.getAttribute('href') || '').startsWith('/og/receipt-')); const r = a.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }")
+    d.move(box["x"], box["y"], 0.5)
+    time.sleep(0.3)
+    page.goto(args_url(url) + og_href, wait_until="load")
+    time.sleep(0.5)
+    page.evaluate("() => window.__cap && window.__cap('11', '동적 OG 이미지 (1200×630 PNG) — 링크를 공유하면 이 카드가 뜬다')")
+    time.sleep(2.4)
+    page.go_back(wait_until="load")
+    time.sleep(0.6)
+
+    d.cap("12", "빈 결과 상태 (?state=empty) — 매칭 0건 + [샘플로 보기] 버튼")
+    page.goto(url + "/?state=empty", wait_until="networkidle", timeout=120_000)
+    time.sleep(0.6)
+    page.evaluate("() => window.__cap && window.__cap('12', '빈 결과 상태 (?state=empty) — 매칭 0건 + 샘플로 보기')")
+    time.sleep(2.6)
+
+    d.cap("13", "오류 폴백 상태 (?state=error) — SQLite 오류 배너 + 공개 시드 폴백")
+    page.goto(url + "/?state=error", wait_until="networkidle", timeout=120_000)
+    time.sleep(0.6)
+    page.evaluate("() => window.__cap && window.__cap('13', '오류 폴백 상태 (?state=error) — 오류 배너 + 공개 시드 폴백')")
+    time.sleep(2.6)
+
+    d.cap("14", "카테고리 원문 링크 — 측정 주 2026-12-27 · 출처: GenRank.com 인라인")
+    page.goto(url + "/category/products-electronics-networking", wait_until="networkidle", timeout=120_000)
+    time.sleep(0.6)
+    page.evaluate("() => window.__cap && window.__cap('14', '카테고리 영수증 — TOP10 + 초박빙·문어발 + GenRank.com 원문 링크')")
+    time.sleep(2.2)
+    d.scroll_y(420, 0.8, 1.6)
+
+    d.cap("15", "데이터 출처·상태 — 실제 쓴 API 경로 4개 · 키 격리 · 상태 재현 링크")
+    page.goto(url + "/status", wait_until="networkidle", timeout=120_000)
+    time.sleep(0.6)
+    page.evaluate("() => window.__cap && window.__cap('15', '데이터 출처·상태 — API 경로 4개 · GENRANK_API_KEY 격리 · 상태 재현 링크')")
+    time.sleep(2.4)
+    d.scroll_y(520, 0.8, 1.6)
+
+    elapsed = time.time() - t0
+    path = page.video.path()
+    ctx.close()
+    notes.append(f"desktop recording {elapsed:.1f}s -> {path}")
+    return pathlib.Path(path)
+
+
+def record_mobile(browser, url: str, out: pathlib.Path, notes: list[str]):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
+                              is_mobile=True, has_touch=True, locale="ko-KR",
+                              record_video_dir=str(out / "raw"), record_video_size={"width": 780, "height": 1688})
+    page = ctx.new_page()
+    page.set_default_timeout(120_000)
+    d = Driver(page, "mobile", notes)
+    page.goto(url + "/", wait_until="networkidle", timeout=120_000)
+    time.sleep(0.5)
+    page.evaluate("() => window.__cap && window.__cap('16', '모바일 390×844 — 3초 훅 · 가로 넘침 없음 · 터치 타깃 44px')")
+    time.sleep(2.2)
+    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1', 60), 0.9)")
+    time.sleep(2.4)
+    page.evaluate("() => window.__cap && window.__cap('17', '모바일 검거 영수증 — 형광펜 · 도장 · 순열 복붙 지수')")
+    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1 .stamp-row', 320), 0.8)")
+    time.sleep(2.2)
+    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1 .actions', 120), 0.8)")
+    time.sleep(1.6)
+    page.evaluate("() => window.__cap && window.__cap('18', '모바일 바로 할 일 — 되묻기 질문 3줄 복사 + 토스트')")
+    tappt = page.evaluate("() => { const e = document.querySelector('[data-copy=\"ask-sample-1\"]'); const r = e.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }")
+    d.move(tappt["x"], tappt["y"], 0.5)
+    page.touchscreen.tap(tappt["x"], tappt["y"])
+    time.sleep(1.8)
+    path = page.video.path()
+    ctx.close()
+    notes.append(f"mobile recording -> {path}")
+    return pathlib.Path(path)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="https://weekly-flip-radio.onrender.com")
+    ap.add_argument("--out", default=str(ROOT / "scratch" / "demo"))
+    args = ap.parse_args()
+    out = pathlib.Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for old in (out / "raw").glob("*") if (out / "raw").exists() else []:
+        old.unlink()
+    (out / "raw").mkdir(exist_ok=True)
+    notes: list[str] = []
+
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox"])
+        desktop = record_desktop(browser, args.url.rstrip("/"), out, notes)
+        mobile = record_mobile(browser, args.url.rstrip("/"), out, notes)
         browser.close()
+
+    # cards
+    intro = out / "intro.png"
+    outro = out / "outro.png"
+    card_png(intro, "GenRank 공모전 2027 개발 트랙 · 복붙 감별소",
+             "친구가 카톡으로 보낸 그 추천, AI 복붙임?",
+             "추천 문장을 붙여넣으면 형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄 영수증",
+             stamp="복붙 감별소")
+    card_png(outro, "복붙 감별소 · weekly-flip-radio.onrender.com",
+             "숫자는 모두 GenRank.com 공개 API v2 · 측정 주 2026-12-27",
+             "순열 복붙 지수는 겹침 신호를 재는 자체 추정 지표이며 복붙 여부를 판정하지 않습니다. 출처: GenRank.com",
+             stamp=None)
+
+    card_pct = out / "card.txt"
+    card_pct.write_text("ok", encoding="utf-8")
+
+    # compose: intro 2.5s + desktop + mobile (centered on paper) + outro 2.5s
+    vf_desktop = ("scale=1920:1080:force_original_aspect_ratio=decrease,"
+                  "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=0xFBF8F1,fps=25,format=yuv420p")
+    vf_mobile = "scale=-2:1080,pad=1920:1080:(ow-iw)/2:0:color=0xFBF8F1,fps=25,format=yuv420p"
+    filter_complex = (
+        f"[0:v]scale=1920:1080,format=yuv420p,fps=25,trim=duration=2.5,setpts=PTS-STARTPTS[v0];"
+        f"[1:v]{vf_desktop},setpts=PTS-STARTPTS[v1];"
+        f"[2:v]{vf_mobile},setpts=PTS-STARTPTS[v2];"
+        f"[3:v]scale=1920:1080,format=yuv420p,fps=25,trim=duration=2.5,setpts=PTS-STARTPTS[v3];"
+        f"[v0][v1][v2][v3]concat=n=4:v=1:a=0[vout]"
+    )
+    final = out / "final-1080p.mp4"
+    run(["ffmpeg", "-y", "-loop", "1", "-t", "2.5", "-i", str(intro),
+         "-i", str(desktop), "-i", str(mobile),
+         "-loop", "1", "-t", "2.5", "-i", str(outro),
+         "-filter_complex", filter_complex, "-map", "[vout]",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+         "-r", "25", "-movflags", "+faststart", str(final)])
+
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=width,height,r_frame_rate",
+                            "-of", "json", str(final)], capture_output=True, text=True)
+    info = json.loads(probe.stdout or "{}")
+    print("FINAL:", final)
+    print(json.dumps(info, ensure_ascii=False))
+    (out / "events.txt").write_text("\n".join(notes) + "\n", encoding="utf-8")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

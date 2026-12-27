@@ -1,11 +1,12 @@
-# Render Blueprint — Weekly Flip Radio (free Web Service, ephemeral disk).
+# Render Blueprint — 복붙 감별소 (free Web Service, ephemeral disk).
 #
 # The free instance has no persistent disk, so the repo carries the public-only
-# seed (seed/flips.seed.json) and audio track (assets/audio/2026-12-27.mp3);
-# server/app.py rebuilds data/flips.db from the seed on every boot.
+# seed (seed/flips.seed.json); server/app.py rebuilds data/flips.db from the seed on every boot.
+# If the SQLite store cannot be read, the server falls back to an in-memory copy of the seed
+# and shows the error banner (see /?state=error).
 #
-# The SSR server never calls the GenRank API: the collector (collector/poller.py)
-# runs separately with GENRANK_API_KEY and writes data/flips.db.
+# The SSR server never calls the GenRank API: the collector reads the API with
+# GENRANK_API_KEY and writes data/flips.db.
 services:
   - type: web
     name: weekly-flip-radio
@@ -18,11 +19,11 @@ services:
     startCommand: python3 server/app.py
     healthCheckPath: /healthz
     envVars:
-      # Canonical / og:image / RSS absolute URL. Optional: when unset the server
+      # Canonical / og:image absolute URL. Optional: when unset the server
       # uses Render's own RENDER_EXTERNAL_URL (https://<name>.onrender.com).
       - key: WFR_PUBLIC_URL
         sync: false
-      # Not needed by the web server (it only reads SQLite). Kept out of the repo;
-      # set it here only if you also run collector/poller.py on this service.
+      # Not needed by the web server (it only reads SQLite seed). Kept out of the repo;
+      # set it here only if you also run the collector on this service.
       - key: GENRANK_API_KEY
         sync: false

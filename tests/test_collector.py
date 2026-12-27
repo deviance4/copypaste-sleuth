@@ -16,11 +16,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from common import db as dbm  # noqa: E402
-from common.anatomy import analyze_flip  # noqa: E402
-from common.weekcode import week_code  # noqa: E402
+from common.weekcode import (genrank_category_url, genrank_edition_category_url, genrank_entity_url,  # noqa: E402
+                             genrank_question_url, week_code)
 from collector.genrank_client import ApiError, GenRankClient, QuotaExceeded  # noqa: E402
-from collector.episode import build_episode, retime_episode  # noqa: E402
-from collector.poller import derive_flip  # noqa: E402
 
 
 class _MockServer:
@@ -134,88 +132,39 @@ class ClientTests(unittest.TestCase):
             GenRankClient(self.conn, api_key="")
 
 
-class DeriveTests(unittest.TestCase):
-    def test_flip_detected_and_cleared(self):
-        conn = sqlite3.connect(":memory:")
-        conn.row_factory = sqlite3.Row
-        dbm.init_db(conn)
-        conn.execute("INSERT INTO category_snapshots (week_start, category_key, category_name, previous_week) "
-                     "VALUES ('2026-12-27','cat-a','카테고리 A','2026-12-20')")
-        for eid, name, rank, score, prev in [("e1", "New", 1, 50.0, 2), ("e2", "Old", 2, 49.6, 1)]:
-            conn.execute("INSERT INTO rankings (week_start, category_key, entity_id, entity_slug, entity_name, rank, "
-                         "score, previous_rank) VALUES ('2026-12-27','cat-a',?,?,?,?,?,?)", (eid, eid, name, rank, score, prev))
-        res = derive_flip(conn, "2026-12-27", "cat-a")
-        self.assertTrue(res["flip"])
-        row = conn.execute("SELECT * FROM flips").fetchone()
-        self.assertEqual(row["new_leader_name"], "New")
-        self.assertEqual(row["prev_leader_name"], "Old")
-        self.assertAlmostEqual(row["score_gap"], 0.4)
-        # now make the #1 unchanged → flip row is removed
-        conn.execute("UPDATE rankings SET previous_rank = 1 WHERE entity_id = 'e1'")
-        res2 = derive_flip(conn, "2026-12-27", "cat-a")
-        self.assertFalse(res2["flip"])
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM flips").fetchone()[0], 0)
-
-
 class MiscTests(unittest.TestCase):
     def test_week_code(self):
         self.assertEqual(week_code("2026-12-27"), "2026-53")
         self.assertEqual(week_code("2026-12-20"), "2026-52")
         self.assertEqual(week_code("2026-01-04"), "2026-02")
 
-    def test_anatomy_tags(self):
-        f = {"new_leader_score": 100.0, "score_gap": 0.3, "prev_leader_slug": "old",
-             "evidence": {"trend": [{"rank": 8}, {"rank": 5}, {"rank": 3}, {"rank": 1}],
-                          "questions": [{"text": "Q", "inclusion_rate_4w": 0.92}],
-                          "co_mentions": [{"slug": "other"}]}}
-        a = analyze_flip(f)
-        self.assertTrue(a["step_climb"])
-        self.assertTrue(a["single_question"])
-        self.assertTrue(a["photo_finish"])       # 0.3% < 1%
-        self.assertTrue(a["no_co_mention"])
-        self.assertEqual(a["tags"], ["계단식 돌파", "질문 하나 독식", "초박빙", "밀려난 1위와 동시 언급 없음"])
+    def test_genrank_public_url_patterns(self):
+        # 2026-12-27 에 실제로 200 이 열리는 것을 확인한 GenRank.com 공개 페이지 형식
+        self.assertEqual(genrank_category_url("products-electronics-networking"),
+                         "https://www.genrank.com/ko-kr/c/products-electronics-networking")
+        self.assertEqual(genrank_edition_category_url("2026-12-27", "products-electronics-networking"),
+                         "https://www.genrank.com/ko-kr/w/2026-53/c/products-electronics-networking")
+        self.assertEqual(genrank_entity_url("iptime-be3600plus"),
+                         "https://www.genrank.com/ko-kr/e/iptime-be3600plus")
+        self.assertEqual(genrank_question_url("budget-friendly-wi-fi-routers-ko"),
+                         "https://www.genrank.com/ko-kr/q/budget-friendly-wi-fi-routers-ko")
 
-    def test_episode_from_real_db_copy(self):
-        src = ROOT / "data" / "flips.db"
-        if not src.exists():
-            self.skipTest("data/flips.db not built yet (run the collector first)")
-        import shutil
-        import tempfile
-        tmp = Path(tempfile.mkdtemp()) / "flips.db"
-        shutil.copy(src, tmp)
-        conn = dbm.connect(str(tmp))
-        ep = build_episode(conn, "2026-12-27")
-        self.assertEqual(ep["duration_sec"], 60)
-        self.assertEqual(ep["lines"][0]["start"], 0.0)
-        self.assertEqual(ep["lines"][-1]["end"], 60.0)
-        for a, b in zip(ep["lines"], ep["lines"][1:]):
-            self.assertLessEqual(a["end"], b["start"] + 0.051)
-        full = " ".join(l["text"] for l in ep["lines"])
-        self.assertIn("AI 추천", full)
-        self.assertIn("GenRank.com", full)
-        self.assertEqual(ep["char_count"], sum(len(l["text"]) for l in ep["lines"]))
-        self.assertLessEqual(ep["char_count"], 420)
-        conn.close()
-
-    def test_retime_episode_to_measured_audio(self):
-        ep = {"char_count": 30, "duration_sec": 60, "chars_per_sec": 0.5, "lines": [
-            {"text": "가나 다라", "chars": 5},
-            {"text": "마바 사아", "chars": 5},
-            {"text": "자차 카타", "chars": 5},
-        ]}
-        retime_episode(ep, 55.87, {"duration_sec": 55.87, "voice": "ko-kr-podcaster-9"})
-        self.assertEqual(ep["duration_sec"], 55.87)
-        self.assertEqual(ep["chars_per_sec"], round(30 / 55.87, 2))
-        self.assertEqual(ep["audio"]["voice"], "ko-kr-podcaster-9")
-        self.assertEqual(ep["lines"][0]["start"], 0.0)
-        self.assertEqual(ep["lines"][-1]["end"], 55.87)
-        # equal spoken-character counts split the track equally, with touching edges
-        for a, b in zip(ep["lines"], ep["lines"][1:]):
-            self.assertAlmostEqual(a["end"], b["start"], places=2)
-            self.assertEqual(a["end_label"], b["start_label"])
-            self.assertAlmostEqual(a["end"] - a["start"], 55.87 / 3, delta=0.02)
-        self.assertEqual(ep["lines"][0]["start_label"], "00:00")
-        self.assertEqual(ep["lines"][-1]["end_label"], "00:56")
+    def test_seed_database_schema_roundtrip(self):
+        from common import db as dbm2
+        tmp = Path(__import__("tempfile").mkdtemp()) / "seed-test.db"
+        self.assertTrue(dbm2.seed_database(str(tmp), ROOT / "seed" / "flips.seed.json"))
+        conn = dbm2.connect(str(tmp))
+        try:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0], 622)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM entity_overviews").fetchone()[0], 6)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM flips WHERE week_start='2026-12-27'").fetchone()[0], 6)
+            # private collector tables never come from the seed
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM api_calls").fetchone()[0], 0)
+        finally:
+            conn.close()
+        mem = dbm2.memory_from_seed()
+        self.assertEqual(mem.execute("SELECT COUNT(*) FROM categories").fetchone()[0], 622)
+        mem.close()
 
 
 if __name__ == "__main__":
