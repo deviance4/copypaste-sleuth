@@ -15,7 +15,7 @@ Routes
   GET  /question/{slug}      question: 4-week mention rate of the flip brands
   GET  /status               collector status, API calls and quota
   POST /subscribe            save the interest categories cookie (works without JS)
-  GET  /audio/{week}.mp3     TTS track when data/audio/{week}.mp3 exists
+  GET  /audio/{week}.mp3     TTS track (data/audio/ first, then the committed assets/audio/)
   GET  /og/…png              Open Graph cards (1200×630)
   GET  /feed.xml             RSS of episodes
   GET  /robots.txt, /sitemap.xml, /healthz
@@ -40,7 +40,8 @@ from common.weekcode import genrank_entity_url, week_code  # noqa: E402
 from server import og, queries, render  # noqa: E402
 
 STATIC_DIR = PROJECT_ROOT / "server" / "static"
-AUDIO_DIR = PROJECT_ROOT / "data" / "audio"
+AUDIO_DIR = PROJECT_ROOT / "data" / "audio"          # runtime TTS output (git-ignored)
+ASSET_AUDIO_DIR = PROJECT_ROOT / "assets" / "audio"   # public fallback shipped with the repo
 COOKIE_NAME = "wfr_subs"
 COOKIE_MAX_AGE = 180 * 24 * 3600
 MIME = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
@@ -58,11 +59,14 @@ class Handler(BaseHTTPRequestHandler):
         return conn
 
     def _site_url(self) -> str:
-        env = os.environ.get("WFR_PUBLIC_URL", "").strip()
-        if env:
-            return env.rstrip("/")
+        # Explicit override, then Render's own external URL (https://…onrender.com), then the request.
+        for key in ("WFR_PUBLIC_URL", "RENDER_EXTERNAL_URL"):
+            env = os.environ.get(key, "").strip()
+            if env:
+                return env.rstrip("/")
         host = self.headers.get("Host") or f"127.0.0.1:{self.server.server_address[1]}"
-        return f"http://{host}"
+        proto = (self.headers.get("X-Forwarded-Proto") or "http").split(",")[0].strip() or "http"
+        return f"{proto}://{host}"
 
     def _cookies(self) -> dict:
         raw = self.headers.get("Cookie") or ""
@@ -311,8 +315,8 @@ class Handler(BaseHTTPRequestHandler):
         name = path[len("/audio/"):]
         if ".." in name or "/" in name:
             return self._send(404, b"not found", "text/plain; charset=utf-8", cache="no-store")
-        f = AUDIO_DIR / name
-        if not f.is_file():
+        f = next((d / name for d in (AUDIO_DIR, ASSET_AUDIO_DIR) if (d / name).is_file()), None)
+        if f is None:
             return self._send(404, b"audio not ready", "text/plain; charset=utf-8", cache="no-store", head_only=head_only)
         data = f.read_bytes()
         total = len(data)
@@ -451,13 +455,35 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
 
+def bind_from_env(environ=None) -> tuple[str, int]:
+    """Host/port defaults from the environment.
+
+    Hosting platforms (Render) inject PORT and expect 0.0.0.0; locally the server stays on
+    127.0.0.1. PORT wins over WFR_PORT; with neither set the default is 8000.
+    """
+    env = os.environ if environ is None else environ
+    raw_port = (env.get("PORT") or env.get("WFR_PORT") or "8000").strip()
+    try:
+        port = int(raw_port)
+    except ValueError:
+        port = 8000
+    host = (env.get("WFR_HOST") or "").strip()
+    if not host:
+        host = "0.0.0.0" if env.get("PORT") else "127.0.0.1"
+    return host, port
+
+
 def main(argv=None) -> int:
+    default_host, default_port = bind_from_env()
     ap = argparse.ArgumentParser(description="Weekly Flip Radio SSR server")
-    ap.add_argument("--host", default=os.environ.get("WFR_HOST", "127.0.0.1"))
-    ap.add_argument("--port", type=int, default=int(os.environ.get("WFR_PORT", "8787")))
+    ap.add_argument("--host", default=default_host)
+    ap.add_argument("--port", type=int, default=default_port)
     ap.add_argument("--db", default=None, help="SQLite path (default: $WFR_DB or data/flips.db)")
     args = ap.parse_args(argv)
     Handler.db_file = dbm.db_path(args.db)
+    # Ephemeral hosts (Render free) start with no data/flips.db: rebuild it from the public seed.
+    if dbm.seed_database(Handler.db_file):
+        print(f"[seed] initialized {Handler.db_file} from {dbm.SEED_PATH}", flush=True)
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     httpd.daemon_threads = True
     print(f"Weekly Flip Radio SSR server on http://{args.host}:{args.port} (db={Handler.db_file})", flush=True)

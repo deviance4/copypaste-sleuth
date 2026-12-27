@@ -14,11 +14,13 @@ INK_SOFT = (74, 67, 59)
 RULE = (207, 197, 180)
 ACCENT = (180, 71, 42)
 
-# Noto CJK KR fonts: set WFR_FONT_DIR, or drop the .ttf files in any folder under
-# /usr/share/fonts (Debian/Ubuntu) or /Library/Fonts (macOS).
-_FONT_ROOTS = (os.environ.get("WFR_FONT_DIR") or "", "/usr/share/fonts/opentype/noto",
-               "/usr/share/fonts/truetype/noto", "/usr/share/fonts/noto-cjk", "/usr/share/fonts/truetype",
-               "/usr/share/fonts/opentype", "/usr/share/fonts", "/Library/Fonts", "/System/Library/Fonts")
+# Noto CJK KR fonts: set WFR_FONT_DIR, drop files in assets/fonts (fetched at build time by
+# scripts/fetch_fonts.py), or use any folder under /usr/share/fonts (Debian/Ubuntu) or /Library/Fonts (macOS).
+_ROOT = Path(__file__).resolve().parent.parent
+_FONT_ROOTS = (os.environ.get("WFR_FONT_DIR") or "", str(_ROOT / "assets" / "fonts"),
+               "/usr/share/fonts/opentype/noto", "/usr/share/fonts/truetype/noto", "/usr/share/fonts/noto-cjk",
+               "/usr/share/fonts/truetype", "/usr/share/fonts/opentype", "/usr/share/fonts",
+               "/Library/Fonts", "/System/Library/Fonts")
 
 
 def _find_font(*names: str) -> str:
@@ -29,15 +31,21 @@ def _find_font(*names: str) -> str:
             if direct.is_file():
                 return str(direct)
         for root in roots:
-            hits = sorted(root.rglob(name))
+            try:
+                hits = sorted(root.rglob(name))
+            except (OSError, ValueError):
+                hits = []
             if hits:
                 return str(hits[0])
     return names[0]
 
 
-SERIF = _find_font("NotoSerifCJKkr-Regular.ttf", "NotoSerifCJKkr-Regular.otf", "NotoSerifCJK-Regular.ttc", "NotoSerifKR-Regular.otf")
-SANS = _find_font("NotoSansCJKkr-Regular.ttf", "NotoSansCJKkr-Regular.otf", "NotoSansCJK-Regular.ttc", "NotoSansKR-Regular.otf")
-MONO = _find_font("NotoSansMonoCJKkr-Regular.ttf", "NotoSansMonoCJKkr-Regular.otf", "NotoSansMonoCJK-Regular.ttc")
+SERIF = _find_font("NotoSerifCJKkr-Regular.ttf", "NotoSerifCJKkr-Regular.otf", "NotoSerifCJK-Regular.ttc",
+                   "NotoSerifKR-Regular.otf", "NotoSerifKR-VF.ttf")
+SANS = _find_font("NotoSansCJKkr-Regular.ttf", "NotoSansCJKkr-Regular.otf", "NotoSansCJK-Regular.ttc",
+                  "NotoSansKR-Regular.otf", "NotoSansKR-VF.ttf")
+MONO = _find_font("NotoSansMonoCJKkr-Regular.ttf", "NotoSansMonoCJKkr-Regular.otf", "NotoSansMonoCJK-Regular.ttc",
+                  "NotoSansKR-VF.ttf", "NotoSansCJKkr-Regular.ttf", "NotoSansCJKkr-Regular.otf")
 
 W, H = 1200, 630
 
@@ -45,9 +53,25 @@ W, H = 1200, 630
 @lru_cache(maxsize=64)
 def _font(path: str, size: int):
     try:
-        return ImageFont.truetype(path, size)
+        font = ImageFont.truetype(path, size)
     except OSError:
         return ImageFont.load_default()
+    # Variable fonts (NotoSansKR-VF.ttf / NotoSerifKR-VF.ttf) default to Thin (100); ask for Regular.
+    try:
+        values = []
+        for ax in font.get_variation_axes() or []:
+            raw_name = ax.get("name", b"")
+            name = raw_name.decode("utf-8", "ignore") if isinstance(raw_name, bytes) else str(raw_name)
+            lo, hi = ax.get("minimum", 0), ax.get("maximum", 1000)
+            if "weight" in name.lower() or "wght" in name.lower():
+                values.append(min(max(400, lo), hi))
+            else:
+                values.append(ax.get("default", lo))
+        if values:
+            font.set_variation_by_axes(values)
+    except (OSError, AttributeError, ValueError):
+        pass
+    return font
 
 
 def _wrap(draw, text: str, font, max_width: int) -> list[str]:

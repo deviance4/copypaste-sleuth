@@ -13,6 +13,9 @@ data/*.db
 data/*.db-wal
 data/*.db-shm
 
+# build-time fetched fonts (scripts/fetch_fonts.py downloads ~34 MB Noto KR TTFs on Render)
+assets/fonts/
+
 # python
 __pycache__/
 *.pyc

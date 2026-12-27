@@ -7,6 +7,7 @@ SSR 웹 앱 + 주간 측정 감지 폴러 + SQLite 저장소 + 60초 한국어 �
 
 - 이번 주 편성(2026-12-27 측정): `docs/episode-2026-12-27.md` — TTS 음성 실측 **55.87초** 타임스탬프 포함
 - GitHub 공개 저장소: <https://github.com/deviance4/weekly-flip-radio>
+- Render 무료 배포 (HTTPS): <https://weekly-flip-radio.onrender.com> — `render.yaml` Blueprint, free plan (콜드 스타트 후 첫 응답 ~50초)
 - 설계·대본 교차검증 기록(Muse · Gemini Neon/높음): `docs/cross-validation.md`
 - 스크린샷: `docs/screenshots/` (데스크톱 1440px · 모바일 390px, headless Chromium 실캡처)
 
@@ -38,7 +39,7 @@ GenRank.com API v2  ──►  collector/poller.py  ──►  data/flips.db (SQ
 
 - **폴러(Python 표준 라이브러리만)**: 새 주 완료 감지 → 추적 카테고리 순위 읽기 → 지난주 1위와 비교해 **1위 변동(flip)** 추출 → 바뀐 1위 브랜드의 `overview`로 근거(4주 추이·질문별 언급률·함께 언급된 브랜드·인용 출처) 수집 → 60초 대본 생성.
 - **SSR 웹(Python 표준 라이브러리만)**: 저장된 DB만 읽어 첫 HTML에 이번 주 에피소드 대본·변동 6건·근거를 담아 응답. 외부 JS/CSS·폰트 CDN 없음.
-- **음성(TTS)**: `data/audio/{week}.mp3`가 있으면 플레이어가 `<audio>`로 재생합니다. 이번 주 음성은 **55.87초**(ffprobe 실측)·`ko-kr-podcaster-9` 합성이며, 서버는 `GET /audio/{week}.mp3`로 HTTP Range 요청에 **`206 Partial Content`**로 스트리밍합니다(탐색·이어듣기 지원). 음성 파일은 `data/audio/`가 `.gitignore` 대상이라 저장소에는 올라가지 않습니다.
+- **음성(TTS)**: `data/audio/{week}.mp3`가 있으면 플레이어가 `<audio>`로 재생합니다. 이번 주 음성은 **55.87초**(ffprobe 실측)·`ko-kr-podcaster-9` 합성이며, 서버는 `GET /audio/{week}.mp3`로 HTTP Range 요청에 **`206 Partial Content`**로 스트리밍합니다(탐색·이어듣기 지원). 서버는 `data/audio/`(로컬 합성 출력, `.gitignore`) → `assets/audio/`(배포용 공개 음성, 저장소 포함: `assets/audio/2026-12-27.mp3`) 순서로 파일을 찾습니다.
 - **프런트**: ① TTS 음성 플레이어 + 실측 타임스탬프 자막 동기화(음성이 없으면 60초 타이머 폴백) ② 관심 카테고리 구독(쿠키, 폼 POST라 JS 없이도 동작) → `?only=subs` 나만의 방송 필터 ③ 지난 호 아카이브 · 카테고리/브랜드/질문 근거 페이지 ④ 빈 상태·지연(stale)·404·500 안내.
 
 ## 3. 빠르게 실행하기
@@ -72,7 +73,7 @@ python3 scripts/screenshots.py          # docs/screenshots/*.png  (pip install p
 python3 scripts/apply_audio.py --week 2026-12-27 --voice ko-kr-podcaster-9
 ```
 
-환경 변수: `GENRANK_API_KEY`(필수, 서버 전용), `WFR_DB`(기본 `data/flips.db`), `WFR_HOST`(기본 127.0.0.1), `WFR_PORT`(8787), `WFR_PUBLIC_URL`(canonical·OG 절대 URL; 없으면 요청 Host 사용), `WFR_FONT_DIR`(OG 카드용 Noto CJK KR 폰트 폴더; 없으면 시스템 글꼴 폴더에서 자동 탐색). `.env.example` 참고.
+환경 변수: `GENRANK_API_KEY`(수집기 전용 — SSR 서버는 API를 호출하지 않아 배포 서비스에는 필요 없음), `WFR_DB`(기본 `data/flips.db`), `PORT`(호스팅 플랫폼이 주입; 설정되면 `0.0.0.0`에 바인딩하고 `WFR_PORT`보다 우선), `WFR_HOST`·`WFR_PORT`(로컬 기본 `127.0.0.1:8000`), `WFR_PUBLIC_URL`(canonical·OG·RSS 절대 URL; 없으면 `RENDER_EXTERNAL_URL`, 그다음 요청 Host·`X-Forwarded-Proto` 사용), `WFR_FONT_DIR`(OG 카드용 Noto CJK KR 폰트 폴더; 없으면 `assets/fonts/` → 시스템 글꼴 폴더 자동 탐색), `WFR_SEED`(기본 `seed/flips.seed.json`). `.env.example` 참고.
 
 ### systemd (주간 자동 수집)
 
@@ -87,6 +88,31 @@ sudo chown -R weekly-flip-radio:weekly-flip-radio /opt/weekly-flip-radio /var/li
 sudo systemctl daemon-reload
 sudo systemctl enable --now weekly-flip-radio.timer weekly-flip-radio-scan.timer
 ```
+
+### Render 무료 Web Service (render.yaml)
+
+Render 무료 인스턴스는 디스크가 휘발성(재시작 때 `data/` 초기화)이고 `PORT`를 주입합니다. 저장소에는 **공개 데이터만** 추린 시드와 음성이 들어 있어 첫 부팅부터 이번 주 방송이 나옵니다.
+
+| 파일 | 역할 |
+|---|---|
+| `render.yaml` | Blueprint: `runtime: python`, `plan: free`, `region: singapore`, `buildCommand: pip install -r requirements.txt && python3 scripts/fetch_fonts.py`, `startCommand: python3 server/app.py`, `healthCheckPath: /healthz` |
+| `seed/flips.seed.json` | 공개 테이블만 담은 시드 (`runs`·`categories`·`tracked_categories`·`category_snapshots`·`rankings`·`flips`·`entity_overviews`·`category_history`·`episodes`) — `api_calls`·`http_cache`·`meta`는 **미포함**. `scripts/build_public_seed.py`로 생성하며 키·이메일·전화번호 패턴을 스캔해 걸리면 실패 |
+| `assets/audio/2026-12-27.mp3` | 55.87초 TTS 음성 (447,596바이트). `/audio/2026-12-27.mp3` Range 206 서빙용 |
+| `assets/fonts/` | 빌드 시 `scripts/fetch_fonts.py`가 내려받는 Noto KR 가변 폰트 (git 제외, ~34MB) — `/og/*.png` 한글 렌더링 |
+| `requirements.txt` | OG 카드용 `Pillow` (나머지는 표준 라이브러리만) |
+
+서버는 시작할 때 대상 DB(`WFR_DB`, 기본 `data/flips.db`)에 에피소드가 없으면 `seed/flips.seed.json`에서 자동으로 재구성합니다(`common/db.py: seed_database`). 다시 시작해도 이미 채워진 DB는 덮어쓰지 않습니다.
+
+```bash
+# 로컬에서 배포 환경 그대로 확인 (Render가 주입하는 PORT·0.0.0.0 바인딩)
+PORT=10000 WFR_DB=/tmp/wfr-render.db python3 server/app.py
+# → http://127.0.0.1:10000/  (같은 WFR_DB를 다시 열면 시드 재적용 없음)
+
+# 시드 재생성 (data/flips.db → seed/flips.seed.json, 민감 패턴 스캔 포함)
+python3 scripts/build_public_seed.py
+```
+
+Render 대시보드에서는 **New + → Blueprint** 로 이 저장소를 고르면 `render.yaml`이 그대로 적용됩니다. 환경 변수 `WFR_PUBLIC_URL`(발급된 `https://….onrender.com`)은 선택 값이며, 비워 두면 Render가 자동으로 넣는 `RENDER_EXTERNAL_URL`을 사용합니다. `GENRANK_API_KEY`는 웹 서비스가 API를 호출하지 않으므로 비워 두어도 됩니다(수집기를 같은 서비스에서 돌릴 때만 필요). 무료 플랜은 15분 유휴 후 슬립되며 다음 요청에서 콜드 스타트가 있습니다.
 
 ## 4. GenRank.com API v2 — 실제로 쓴 경로
 
@@ -158,12 +184,12 @@ GenRank.com 응답의 숫자를 그대로 옮기는 데서 그치지 않고, **�
 ## 9. 안정성·보안
 
 - **키 비노출**: `GENRANK_API_KEY`는 `collector/genrank_client.py`에서만 읽어 `Authorization` 헤더에 넣습니다. DB·`api_calls`·로그·화면·응답 어디에도 쓰지 않으며, `.gitignore`가 `.env`·`*.key`·`data/raw/`·`data/*.db`·`data/audio/`·`__pycache__/`·`scratch/`·`.cache/`를 제외합니다. `.env.example`에는 빈 값만 있습니다.
-- **TTS 음성 서빙**: `GET /audio/{week}.mp3`는 `data/audio/`의 파일만 읽고 `..`·하위 경로를 거부합니다. Range 헤더가 있으면 `206 Partial Content`(잘못된 구간은 `416`), 없으면 `200` + `Accept-Ranges: bytes`. 음성 파일과 DB(`data/flips.db`)는 저장소에 커밋하지 않습니다.
+- **TTS 음성 서빙**: `GET /audio/{week}.mp3`는 `data/audio/` → `assets/audio/`의 파일만 읽고 `..`·하위 경로를 거부합니다. Range 헤더가 있으면 `206 Partial Content`(잘못된 구간은 `416`), 없으면 `200` + `Accept-Ranges: bytes`. 로컬 DB(`data/flips.db`)와 로컬 합성 음성(`data/audio/`)은 저장소에 커밋하지 않으며, 배포용으로 공개 응답만 담은 `seed/flips.seed.json`과 이번 주 공개 음성 `assets/audio/2026-12-27.mp3`만 포함합니다.
 - **ETag 304**: URL별 `ETag`와 본문을 `http_cache`에 보관 — `If-None-Match`로 304가 오면 저장 본문을 재사용.
 - **429/503 백오프**: `Retry-After`(+0.5초 여유)를 우선 사용, 없으면 지수 백오프(1.5·2ⁿ + 지터), 최대 4회. `QUOTA_EXCEEDED`는 재시도 없이 중단. (실제 429 1건을 `api_calls`에 기록.)
 - **웹 서버는 DB만 읽음**: 요청 시 GenRank.com 호출 없음. API가 느리거나 끊겨도 화면은 저장본으로 즉시 응답.
 - **상태 안내**: 빈 DB → "아직 첫 브리핑이 올라오기 전입니다", 측정 미완료 → `/status` 경고 배너, 404/500 페이지, 구독 0건 필터 안내, 구독 카테고리 변동 0건 → "조용한 곳 — 1위 OOO 유지".
-- **테스트**: `python3 -m unittest discover -s tests` — 19개 통과 (클라이언트 304/429/503/QUOTA, flip 판정, 주차 코드, Flip Anatomy, 대본 불변식, 실측 오디오 타임라인(`retime_episode`), SSR 페이지·OG·구독 쿠키·빈 상태·지연 경고, `/audio/{week}.mp3` Range 206 서빙·실측 타임스탬프 일치). 실제 API 호출 없음.
+- **테스트**: `python3 -m unittest discover -s tests` — 22개 통과 (클라이언트 304/429/503/QUOTA, flip 판정, 주차 코드, Flip Anatomy, 대본 불변식, 실측 오디오 타임라인(`retime_episode`), SSR 페이지·OG·구독 쿠키·빈 상태·지연 경고, `/audio/{week}.mp3` Range 206 서빙·실측 타임스탬프 일치, 공개 시드 부트스트랩(비공개 테이블 0건)·`assets/audio` 폴백·`PORT` 바인딩·`RENDER_EXTERNAL_URL`/`X-Forwarded-Proto` 절대 URL). 실제 API 호출 없음.
 
 ## 10. 이번 주 대본 (2026-12-27, 375자 · 6개 대목 · 실측 55.87초)
 
@@ -200,9 +226,9 @@ GenRank.com 응답의 숫자를 그대로 옮기는 데서 그치지 않고, **�
 ## 13. GitHub 공개 저장소
 
 - 저장소: <https://github.com/deviance4/weekly-flip-radio> (public, 기본 브랜치 `main`)
-- 포함: 소스(`collector/`·`server/`·`common/`·`scripts/`·`tests/`), 문서(`README.md`, `docs/`), 스크린샷(`docs/screenshots/`), systemd 유닛, `.env.example`
-- 제외(`.gitignore`): `data/flips.db`·`data/raw/`·`data/audio/`(TTS 음성·대본 입력)·`.env`·`*.key`·`__pycache__/`·`scratch/`·`.cache/` — 저장소에는 API 키·개인정보·수집 원문·음성 파일이 들어가지 않습니다.
-- 공개 전 점검: 추적 파일 전체를 API 키 접두사·전화번호·이메일·생년월일·주소·비밀번호 패턴으로 전수 검색해 0건을 확인했습니다.
+- 포함: 소스(`collector/`·`server/`·`common/`·`scripts/`·`tests/`), 문서(`README.md`, `docs/`), 스크린샷(`docs/screenshots/`), systemd 유닛, `.env.example`, Render 배포 설정(`render.yaml`·`requirements.txt`), 공개 시드(`seed/flips.seed.json` — 공개 응답 테이블 9개만), 이번 주 공개 음성(`assets/audio/2026-12-27.mp3`)
+- 제외(`.gitignore`): `data/flips.db`·`data/raw/`·`data/audio/`(로컬 합성 출력)·`.env`·`*.key`·`assets/fonts/`(빌드 시 다운로드)·`__pycache__/`·`scratch/`·`.cache/` — 저장소에는 API 키·개인정보·수집 로그(`api_calls`)·ETag 본문 캐시(`http_cache`)가 들어가지 않습니다.
+- 공개 전 점검: 추적 파일 전체를 API 키 접두사·전화번호·이메일·생년월일·주소·비밀번호 패턴으로 전수 검색해 0건을 확인했습니다. `scripts/build_public_seed.py`도 시드를 쓸 때 키 접두사·`Bearer` 헤더·이메일·전화번호·주민번호 패턴을 스캔해 걸리면 실패합니다.
 
 ---
 

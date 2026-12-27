@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -221,6 +222,69 @@ class SiteTests(unittest.TestCase):
             self.assertIn("notice-warn", html)
         finally:
             app_mod.Handler.db_file = old
+
+    # ------------------------------------------------- hosting (Render free) support
+    def test_public_seed_bootstrap_and_asset_audio(self):
+        seed = ROOT / "seed" / "flips.seed.json"
+        self.assertTrue(seed.is_file(), "seed/flips.seed.json must be committed")
+        fresh = self.tmp / "fresh-from-seed.db"
+        from common import db as dbm
+        self.assertTrue(dbm.seed_database(str(fresh), seed))
+        # an already-populated store is never overwritten on restart
+        self.assertFalse(dbm.seed_database(str(fresh), seed))
+        c = sqlite3.connect(fresh)
+        counts = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                  for t in ("flips", "episodes", "api_calls", "http_cache")}
+        c.close()
+        self.assertEqual(counts["flips"], 6)
+        self.assertEqual(counts["episodes"], 1)
+        self.assertEqual(counts["api_calls"], 0)   # collector log never ships in the seed
+        self.assertEqual(counts["http_cache"], 0)  # ETag bodies never ship in the seed
+
+        old_db, old_audio = app_mod.Handler.db_file, app_mod.AUDIO_DIR
+        app_mod.Handler.db_file = str(fresh)
+        app_mod.AUDIO_DIR = self.tmp / "no-runtime-audio"  # force the committed assets/audio fallback
+        try:
+            status, _, raw = self.get("/")
+            html = raw.decode("utf-8")
+            self.assertEqual(status, 200)
+            self.assertIn("AI 추천 1위가 바뀐 6곳", html)
+            self.assertIn("data-has-audio=\"1\"", html)
+            status, headers, body = self.get("/audio/2026-12-27.mp3", {"Range": "bytes=0-99"})
+            self.assertEqual(status, 206)
+            self.assertEqual(len(body), 100)
+            self.assertRegex(headers.get("Content-Range", ""), r"^bytes 0-99/447596$")
+        finally:
+            app_mod.Handler.db_file = old_db
+            app_mod.AUDIO_DIR = old_audio
+
+    def test_bind_from_env_supports_platform_port(self):
+        self.assertEqual(app_mod.bind_from_env({}), ("127.0.0.1", 8000))
+        self.assertEqual(app_mod.bind_from_env({"PORT": "10000"}), ("0.0.0.0", 10000))
+        self.assertEqual(app_mod.bind_from_env({"WFR_PORT": "8787", "WFR_HOST": "127.0.0.1"}),
+                         ("127.0.0.1", 8787))
+        self.assertEqual(app_mod.bind_from_env({"PORT": "10000", "WFR_PORT": "8787"}),
+                         ("0.0.0.0", 10000))
+
+    def test_public_url_prefers_platform_url_and_forwarded_proto(self):
+        keys = ("WFR_PUBLIC_URL", "RENDER_EXTERNAL_URL")
+        saved = {k: os.environ.pop(k, None) for k in keys}
+        try:
+            os.environ["RENDER_EXTERNAL_URL"] = "https://weekly-flip-radio.onrender.com/"
+            html = self.get("/")[2].decode("utf-8")
+            self.assertIn('content="https://weekly-flip-radio.onrender.com/og/episode-2026-12-27.png"', html)
+            os.environ["WFR_PUBLIC_URL"] = "https://radio.example.com"
+            html = self.get("/")[2].decode("utf-8")
+            self.assertIn('content="https://radio.example.com/og/episode-2026-12-27.png"', html)
+            os.environ.pop("WFR_PUBLIC_URL")
+            os.environ.pop("RENDER_EXTERNAL_URL")
+            robots = self.get("/robots.txt", {"X-Forwarded-Proto": "https"})[2].decode("utf-8")
+            self.assertIn("Sitemap: https://127.0.0.1:", robots)
+        finally:
+            for k, v in saved.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
 
 
 if __name__ == "__main__":

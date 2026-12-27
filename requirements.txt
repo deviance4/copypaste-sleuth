@@ -1,0 +1,4 @@
+# Weekly Flip Radio — runtime dependency for hosted deployments.
+# The collector, web server and tests use only the Python standard library;
+# Pillow is needed by server/og.py to draw the 1200×630 Open Graph PNG cards.
+Pillow>=10.4
