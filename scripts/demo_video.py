@@ -187,6 +187,29 @@ class Driver:
         self.page.evaluate("([y, d]) => window.__smoothTo && window.__smoothTo(y, d)", [float(top), float(dur)])
         time.sleep(dur + wait)
 
+    def scroll_idx(self, sel: str, idx: int = 0, offset: int = 110, dur: float = 0.8, wait: float = 1.6) -> None:
+        top = self.page.evaluate(
+            "([s, i, o]) => { const els = document.querySelectorAll(s); const el = els[i] || els[0]; if (!el) return null; "
+            "return Math.max(0, Math.min(el.getBoundingClientRect().top + window.scrollY - o, document.documentElement.scrollHeight - window.innerHeight)); }",
+            [sel, idx, offset])
+        if top is None:
+            return
+        self.page.evaluate("([y, d]) => window.__smoothTo && window.__smoothTo(y, d)", [float(top), float(dur)])
+        time.sleep(dur + wait)
+
+    def tap_sel(self, sel: str, wait: float = 1.0, settle: str | None = None) -> None:
+        box = self.page.evaluate(
+            "(s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }",
+            sel)
+        if not box:
+            raise RuntimeError("missing selector " + sel)
+        self.move(box["x"], box["y"], 0.4)
+        self.page.touchscreen.tap(box["x"], box["y"])
+        time.sleep(0.15)
+        if settle:
+            self.page.wait_for_load_state(settle)
+        time.sleep(wait)
+
     def scroll_y(self, y: float, dur: float = 0.8, wait: float = 1.2) -> None:
         self.page.evaluate("([y, d]) => window.__smoothTo && window.__smoothTo(y, d)", [float(y), float(dur)])
         time.sleep(dur + wait)
@@ -205,105 +228,100 @@ def record_desktop(browser, url: str, out: pathlib.Path, notes: list[str]):
     def stamp(step: str) -> None:
         notes.append(f"{time.time():.2f} [{step}] +{time.time() - t0:.1f}s")
 
-    d.cap("01", "첫 화면 — 아무것도 입력 안 해도 샘플 검거 영수증 3장이 열려 있다")
+    d.cap("01", "복붙 감별소 v2 첫 화면 — 2탭(문장 1개 붙여넣기 / 카톡 대화방 .txt 통째 검거) + 검거하기 + 샘플 3종")
     page.goto(url + "/", wait_until="domcontentloaded", timeout=120_000)
     page.wait_for_selector("#sample-1", timeout=120_000)
-    time.sleep(0.3)
-    page.evaluate("() => window.__cap && window.__cap('01', '친구가 카톡으로 보낸 그 추천, AI 복붙임? — 입력창 + 샘플 3종 버튼')")
-    time.sleep(2.4)
-    d.move(820, 700, 0.4)
-    time.sleep(0.2)
+    time.sleep(0.6)
+    page.evaluate("() => window.__cap && window.__cap('01', '복붙 감별소 v2 첫 화면 — 2탭(문장 1개 / 카톡 대화방 .txt 통째 검거) + 검거하기 + 샘플 3종')")
+    time.sleep(4.2)
+    d.move(900, 720, 0.5)
     stamp("01 home")
 
-    d.cap("02", "샘플 1 · 지인 카톡 — 형광펜 브랜드 + 「AI 복붙 의심 91%」 도장")
-    d.scroll_sel("#sample-1", 70, 0.7, 2.2)
-    d.move(1150, 690, 0.5)
-    stamp("02 sample1")
+    d.cap("02", "내 검거함 — 무로그인 localStorage · 다음 측정 주 2027-01-03(일) 00:00 KST · D-7")
+    d.scroll_sel("#vault", 160, 0.9, 3.6)
+    d.move(1000, 640, 0.6)
+    stamp("02 vault empty")
 
-    d.cap("03", "순열 복붙 지수 — 공유기 TOP10과 같은 순서 2/2 + 1·2위 0.13점 차 초박빙 (+10)")
-    d.scroll_sel("#sample-1 .cat-match", 240, 0.7, 2.6)
-    d.move(1250, 700, 0.5)
-    stamp("03 echo")
+    d.cap("03", "샘플 1 지인 카톡 — 형광펜 브랜드 + 「AI 복붙 의심 91%」 도장")
+    page.goto(url + "/sample/1", wait_until="domcontentloaded", timeout=120_000)
+    page.wait_for_selector(".stamp-row", timeout=60_000)
+    time.sleep(0.5)
+    page.evaluate("() => window.__cap && window.__cap('03', '샘플 1 지인 카톡 — 형광펜 브랜드 + 「AI 복붙 의심 91%」 도장')")
+    d.scroll_idx(".stamp-row", 0, 260, 0.8, 3.2)
+    d.move(1180, 700, 0.5)
+    stamp("03 stamp")
 
-    d.cap("04", "표면 지문 1줄 · 경보 배지 — 6개 AI 비교표 없이 한 줄 + 실제 데이터 배지만 (샘플 2·3도 바로 아래)")
-    d.scroll_sel("#sample-1 .badges", 400, 0.7, 2.4)
-    d.move(1100, 740, 0.5)
-    stamp("04 badges")
+    d.cap("04", "추천 유통기한 배지 — 이번 주 1위 교체(Deco BE63→ipTIME) · 최근 4주 8→5→3→1 · Deco BE63 1위→2위 ▼1")
+    d.scroll_idx(".brand-lines", 0, 180, 0.9, 4.2)
+    d.move(1250, 660, 0.6)
+    stamp("04 shelf")
 
-    # paste a real recommendation on the home form
-    d.cap("05", "내 문장 붙여넣기 — 공유기·러닝화·커피 추천을 입력하고 「검거하기」")
-    d.scroll_y(0, 0.6, 0.3)
+    d.cap("05", "[검거함에 보관] 클릭 → 토스트 · [매주 일요일 재검거 알림(.ics)] — 캘린더 반복 일정 + 알람")
+    d.scroll_sel(".keep", 170, 0.8, 0.8)
+    d.click_sel("#sample-1 [data-vault-save]", wait=0.5, settle=None)
+    d.move(800, 650, 0.4)
+    time.sleep(3.6)
+    stamp("05 vault save")
+
+    d.cap("06", "후속 답장 대조 메모 — GenRank 동시언급 1위(참고 지표) · 관찰 기록만, 복붙 여부를 단정하지 않음")
+    d.scroll_sel(".memo", 150, 0.8, 0.6)
+    d.click_sel('#sample-1 [data-memo-choice="seen"]', wait=0.4, settle=None)
+    time.sleep(3.8)
+    d.move(1100, 650, 0.5)
+    stamp("06 memo")
+
+    d.cap("07", "첫 화면 내 검거함 — 저장 1건 · 다시 열기 · 매주 일요일 재검거 알림(.ics) · 지우기")
+    page.goto(url + "/", wait_until="domcontentloaded", timeout=120_000)
+    page.wait_for_selector("#vault-list .vault-item", timeout=30_000)
+    time.sleep(0.6)
+    page.evaluate("() => window.__cap && window.__cap('07', '첫 화면 내 검거함 — 저장 1건 · 다시 열기 · 매주 일요일 재검거 알림(.ics) · 지우기')")
+    d.scroll_sel("#vault", 160, 0.9, 4.0)
+    d.move(900, 650, 0.5)
+    stamp("07 vault filled")
+
+    d.cap("08", "내 문장 붙여넣기 → 「검거하기」 → 검거 영수증 (형광펜 · 도장 · 순열 복붙 지수)")
+    d.scroll_y(0, 0.8, 0.6)
     text = "공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아. 커피는 스타벅스가 낫고."
     box = page.evaluate("() => { const r = document.querySelector('#text').getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }")
     d.move(box["x"], box["y"], 0.4)
     page.click("#text")
-    page.keyboard.type(text, delay=14)
-    time.sleep(0.2)
-    d.click_sel("#sleuth-submit", wait=0.5, settle="domcontentloaded")
+    page.keyboard.type(text, delay=10)
+    time.sleep(0.3)
+    d.click_sel("#sleuth-submit", wait=0.6, settle="domcontentloaded")
     page.wait_for_selector(".stamp-row", timeout=60_000)
-    time.sleep(0.6)
-    stamp("05 paste→receipt")
+    time.sleep(0.8)
+    d.move(1180, 700, 0.5)
+    time.sleep(3.2)
+    stamp("08 paste receipt")
 
-    d.cap("06", "검거 영수증 — 형광펜 + 도장 + 순열 복붙 지수 (커피 0.05% 초박빙 배지까지)")
-    d.move(1180, 720, 0.5)
-    time.sleep(1.6)
-    d.scroll_sel(".cat-match", 210, 0.7, 1.9)
-    d.scroll_sel(".badges", 360, 0.7, 1.9)
-    stamp("06 receipt")
+    d.cap("09", "카톡 단톡방 통째 검거 (/chat) — .txt를 브라우저에서만 읽음 · 서버 전송 0B")
+    page.goto(url + "/chat", wait_until="domcontentloaded", timeout=120_000)
+    time.sleep(0.5)
+    page.evaluate("() => window.__cap && window.__cap('09', '카톡 단톡방 통째 검거 (/chat) — .txt를 브라우저에서만 읽음 · 서버 전송 0B')")
+    time.sleep(3.4)
+    stamp("09 chat page")
 
-    d.cap("07", "되묻기 질문 3줄 복사 → 토스트 「되묻기 질문 3줄을 복사했습니다」")
-    d.scroll_sel(".actions", 110, 0.7, 0.8)
-    d.click_sel('[data-copy="ask-r"]', wait=0.4, settle=None)
-    d.move(760, 680, 0.3)
-    time.sleep(1.5)
-    stamp("07 copy")
+    d.cap("10", "[샘플 단톡방 .txt 1초 체험] 클릭 → ① 순위 그대로 나열 4건 · ② 질문→답장 1분 뒤 113자 장문")
+    d.click_sel("#chat-sample-btn", wait=0.8, settle=None)
+    page.wait_for_selector("#chat-receipt", timeout=60_000)
+    time.sleep(0.8)
+    d.scroll_idx("#chat-receipt", 0, 60, 0.8, 1.2)
+    page.evaluate("() => window.__cap && window.__cap('10', '[샘플 단톡방 .txt 1초 체험] → ① 순위 그대로 나열 4건 · ② 질문→답장 1분 뒤 113자 장문')")
+    time.sleep(3.8)
+    stamp("10 chat receipt 1")
 
-    d.cap("08", "동시 언급·대안 브랜드 열기 — 함께 언급 1위와 같은 카테고리 대안(GenRank 원문 링크)")
-    d.click_sel(".alts summary", wait=0.3, settle=None)
-    d.scroll_sel(".alts .alt-list", 300, 0.7, 1.8)
+    d.cap("11", "③ 링크 교차(AI 인용 도메인 vs 제휴·추적 패턴 utm_·coupa.ng·link.coupang.com) · ④ 최다 언급 TOP3 ipTIME 4회")
+    d.scroll_idx(".chat-receipt .chat-h2", 2, 120, 0.8, 4.4)
     d.move(1200, 700, 0.5)
-    stamp("08 alts")
+    stamp("11 chat receipt 2")
 
-    d.cap("09", "검거 영수증 공유 — 고유 주소 /r/{id} + 1200×630 동적 OG 이미지")
-    d.scroll_sel(".share-btns", 280, 0.6, 0.5)
-    og_href = page.evaluate("() => { const a = [...document.querySelectorAll('.share-btns a.btn')].find(x => (x.getAttribute('href') || '').startsWith('/og/receipt-')); return a ? a.getAttribute('href') : null; }")
-    box = page.evaluate("() => { const a = [...document.querySelectorAll('.share-btns a.btn')].find(x => (x.getAttribute('href') || '').startsWith('/og/receipt-')); const r = a.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }")
-    d.move(box["x"], box["y"], 0.3)
-    page.goto(args_url() + og_href, wait_until="domcontentloaded")
-    time.sleep(0.3)
-    page.evaluate("() => window.__cap && window.__cap('09', '동적 OG 이미지 (1200×630 PNG) — 링크를 공유하면 이 카드가 뜬다')")
-    time.sleep(2.0)
-    stamp("09 og")
-
-    d.cap("10", "빈 결과 상태 (?state=empty) — 매칭 0건 + [샘플로 보기] 버튼")
-    page.goto(url + "/?state=empty", wait_until="domcontentloaded", timeout=120_000)
-    time.sleep(0.3)
-    page.evaluate("() => window.__cap && window.__cap('10', '빈 결과 상태 (?state=empty) — 매칭 0건 + 샘플로 보기')")
-    time.sleep(2.1)
-    stamp("10 empty")
-
-    d.cap("11", "오류 폴백 상태 (?state=error) — SQLite 오류 배너 + 공개 시드 폴백")
-    page.goto(url + "/?state=error", wait_until="domcontentloaded", timeout=120_000)
-    time.sleep(0.3)
-    page.evaluate("() => window.__cap && window.__cap('11', '오류 폴백 상태 (?state=error) — 오류 배너 + 공개 시드 폴백')")
-    time.sleep(2.1)
-    stamp("11 error")
-
-    d.cap("12", "카테고리 영수증 — TOP10 + 초박빙·문어발 + GenRank.com 원문 링크")
-    page.goto(url + "/category/products-electronics-networking", wait_until="domcontentloaded", timeout=120_000)
-    time.sleep(0.3)
-    page.evaluate("() => window.__cap && window.__cap('12', '카테고리 영수증 — TOP10 + 초박빙·문어발 + GenRank.com 원문 링크')")
-    time.sleep(1.8)
-    d.scroll_y(360, 0.7, 1.1)
-    stamp("12 category")
-
-    d.cap("13", "데이터 출처·상태 — 실제 쓴 API 경로 4개 · 키 격리 · 상태 재현 링크")
+    d.cap("12", "데이터 출처·상태 — 매주 일 02:00 KST 주간 자동 갱신 · 다음 자동 갱신 2027-01-03(일) 02:00 KST (D-7)")
     page.goto(url + "/status", wait_until="domcontentloaded", timeout=120_000)
-    time.sleep(0.3)
-    page.evaluate("() => window.__cap && window.__cap('13', '데이터 출처·상태 — API 경로 4개 · GENRANK_API_KEY 격리 · 상태 재현 링크')")
-    time.sleep(1.9)
-    d.scroll_y(420, 0.7, 1.0)
-    stamp("13 status")
+    time.sleep(0.5)
+    page.evaluate("() => window.__cap && window.__cap('12', '데이터 출처·상태 — 매주 일 02:00 KST 주간 자동 갱신 · 다음 자동 갱신 2027-01-03(일) 02:00 KST (D-7)')")
+    time.sleep(3.2)
+    d.scroll_idx(".refresh-line", 0, 240, 0.7, 3.0)
+    stamp("12 status")
 
     elapsed = time.time() - t0
     path = page.video.path()
@@ -319,21 +337,31 @@ def record_mobile(browser, url: str, out: pathlib.Path, notes: list[str]):
     page = ctx.new_page()
     page.set_default_timeout(120_000)
     d = Driver(page, "mobile", notes)
+    page.goto(url + "/sample/1", wait_until="domcontentloaded", timeout=120_000)
+    page.wait_for_selector(".stamp-row", timeout=90_000)
+    time.sleep(0.5)
+    d.scroll_sel("#sample-1 [data-vault-save]", 200, 0.7, 0.6)
+    d.tap_sel("#sample-1 [data-vault-save]", wait=0.5)
     page.goto(url + "/", wait_until="domcontentloaded", timeout=120_000)
-    page.wait_for_selector("#sample-1", timeout=120_000)
-    time.sleep(0.4)
-    page.evaluate("() => window.__cap && window.__cap('14', '모바일 390×844 — 3초 훅 · 가로 넘침 없음 · 터치 타깃 44px')")
-    time.sleep(2.0)
-    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1 .stamp-row', 300), 0.7)")
-    time.sleep(1.9)
-    page.evaluate("() => window.__cap && window.__cap('15', '모바일 검거 영수증 — 형광펜 · 도장 · 순열 복붙 지수')")
-    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1 .actions', 110), 0.7)")
-    time.sleep(1.3)
-    page.evaluate("() => window.__cap && window.__cap('16', '모바일 바로 할 일 — 되묻기 질문 3줄 복사 + 토스트')")
-    tappt = page.evaluate("() => { const e = document.querySelector('[data-copy=\"ask-sample-1\"]'); const p = e.getBoundingClientRect(); return {x: p.left + p.width/2, y: p.top + p.height/2}; }")
-    d.move(tappt["x"], tappt["y"], 0.4)
-    page.touchscreen.tap(tappt["x"], tappt["y"])
-    time.sleep(1.5)
+    page.wait_for_selector("#vault-list .vault-item", timeout=30_000)
+    time.sleep(0.5)
+    page.evaluate("() => window.__cap && window.__cap('13', '모바일 390×844 — 첫 화면: 2탭 + 검거하기 + 샘플 3종 (가로 넘침 0 · 터치 44px)')")
+    time.sleep(3.4)
+    page.evaluate("() => window.__cap && window.__cap('14', '모바일 내 검거함 — 저장 1건 · 다음 측정 주 D-7 · 다시 열기 · .ics')")
+    d.scroll_sel("#vault", 120, 0.8, 3.6)
+    page.evaluate("() => window.__smoothTo && window.__smoothTo(0, 0.6)")
+    time.sleep(1.0)
+    page.goto(url + "/chat", wait_until="domcontentloaded", timeout=120_000)
+    time.sleep(0.5)
+    page.evaluate("() => window.__cap && window.__cap('15', '모바일 /chat — 샘플 단톡방 .txt 1탭 → 브라우저에서만 검거 (서버 전송 0B)')")
+    d.scroll_idx("#chat-sample-btn", 0, 240, 0.7, 0.8)
+    d.tap_sel("#chat-sample-btn", wait=0.8)
+    page.wait_for_selector("#chat-receipt", timeout=60_000)
+    time.sleep(0.8)
+    page.evaluate("() => { const el = document.querySelector('#chat-receipt'); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 6); }")
+    time.sleep(3.8)
+    page.evaluate("() => window.__cap && window.__cap('16', '① 순위 그대로 나열 · ② 질문→답장 1분 뒤 113자 · ③ 링크 교차 · ④ 최다 언급 TOP3')")
+    d.scroll_idx(".chat-receipt .chat-h2", 2, 100, 0.8, 4.4)
     path = page.video.path()
     ctx.close()
     notes.append(f"mobile recording -> {path}")
@@ -378,13 +406,13 @@ def main() -> int:
     # cards
     intro = out / "intro.png"
     outro = out / "outro.png"
-    card_png(intro, "GenRank 공모전 2027 개발 트랙 · 복붙 감별소",
+    card_png(intro, "GenRank 공모전 2027 개발 트랙 · 복붙 감별소 v2",
              "친구가 카톡으로 보낸 그 추천, AI 복붙임?",
-             "추천 문장을 붙여넣으면 형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄 영수증",
+             "문장 1개 또는 카톡 대화방 .txt 통째 — 검거함 · 주간 재검거 .ics · 추천 유통기한 배지 · 브라우저에서만 처리(서버 전송 0B)",
              stamp=None)
-    card_png(outro, "복붙 감별소 · weekly-flip-radio.onrender.com",
+    card_png(outro, "복붙 감별소 v2 · weekly-flip-radio.onrender.com",
              "숫자는 모두 GenRank.com 공개 API v2 · 측정 주 2026-12-27",
-             "순열 복붙 지수는 겹침 신호를 재는 자체 추정 지표이며 복붙 여부를 판정하지 않습니다. 출처: GenRank.com",
+             "겹침 신호를 재는 추정 지표이며 복붙 여부를 판정하지 않습니다. 출처: GenRank.com",
              stamp=None)
 
     card_pct = out / "card.txt"

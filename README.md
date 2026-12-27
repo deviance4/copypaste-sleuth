@@ -4,7 +4,7 @@
 > 카톡·블로그·제안서의 추천 문장을 붙여넣으면 GenRank.com AI 추천 순위와 대조해 형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄을 영수증 한 장으로. 카톡 대화방 내보내기(.txt)는 브라우저에서만 읽어(서버 전송 0B) 화자별 순위 그대로 나열 · 질문→답장 2분 내 장문 · 링크 패턴을 찍습니다. GenRank.com 공모전 2027 개발 트랙 참가번호 `0847` · 측정 주 **2026-12-27**.
 
 - 라이브: <https://weekly-flip-radio.onrender.com> (`/` · `/chat` · `/status`) · GitHub: <https://github.com/deviance4/weekly-flip-radio> · Render `main` 자동 배포
-- 시연 영상 (YouTube 공개 · 1920×1080): <{{VIDEO_URL}}> — 라이브 배포본을 Playwright로 조작해 녹화(`scripts/demo_video.py`)
+- 시연 영상 (YouTube 공개 · 1:12 · 1920×1080 · 7.7MB): <https://youtu.be/3toouM490FM> — 제목 「[GenRank 공모전 2027 개발 트랙] 복붙 감별소 v2 — 카톡 단톡방 AI 복붙 통째 검거」 · 라이브 배포본을 Playwright로 조작해 녹화(`scripts/demo_video.py`)
 
 ## 3줄 실행
 
@@ -46,6 +46,8 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 
 `.github/workflows/weekly-refresh.yml` → `collector/collect.py --with-s4` → `scripts/build_public_seed.py` → `scripts/build_brand_dict.py` → 변경 시 커밋·푸시 → Render Auto-Deploy. Secret은 GitHub 저장소 Secret `GENRANK_API_KEY`에만 있습니다. 수동 절차: `GENRANK_API_KEY=… python3 collector/collect.py --with-s4 && python3 scripts/build_public_seed.py && python3 scripts/build_brand_dict.py` 후 커밋·푸시. **다음 자동 갱신: 2027-01-03(일) 02:00 KST (D-7)** — 푸터·`/status`에도 오늘 날짜(KST) 기준으로 동적 계산해 표시합니다.
 
+> 저장소 안내: 현재 GitHub 연결 토큰에 `workflows` 권한이 없어 `.github/workflows/` 파일을 직접 푸시할 수 없었습니다. 같은 워크플로 정의를 `collector/github-workflows/weekly-refresh.yml`에 커밋해 두었고(저장소 설정 → Actions Secrets에 `GENRANK_API_KEY` 추가 후 이 파일을 `.github/workflows/weekly-refresh.yml`로 옮기면 활성화), 그 전까지는 Pickle 주간 스케줄 작업(`scheduled-actions/🗓️-복붙-감별소-주간-갱신/action.md`, 매주 일 02:00 KST)이 같은 명령을 실행합니다.
+
 ## v2 새 기능 4줄
 
 1. **내 검거함 (무로그인 localStorage)** — 영수증의 `[검거함에 보관]` → 첫 화면 "내 검거함 — 저장 N건 · 다음 측정 주 2027-01-03(일) · D-n"에서 저장 시점 vs 현재 순위 비교(추천 유통기한 지남 ▲▼) · 다시 열기 · 지우기.
@@ -56,6 +58,12 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 **왜 275편·「맞장구」와 다른가**: 예선 275편 제목 전수 확인 당시 카톡·단톡·대화 내보내기(`.txt`) 분석작은 0편이었습니다. 평가 대상이 '브랜드'가 아니라 **사람이 보낸 대화**이고, 보여 주는 것은 대조 결과가 아니라 **대화의 정황(순서·시간·길이·링크·화자·주간 변화)**입니다. 첫 화면 3초 훅(미리 계산된 샘플 영수증 3장)과 감열지 영수증 톤은 그대로입니다.
 
 ---
+
+## 상세 — 시연 영상 (1:12 · 1920×1080 · 25fps · H.264, 음성 없음)
+
+- 흐름: 인트로 카드 → 첫 화면(2탭 + 검거하기 + 샘플 3종) → 내 검거함(비어 있음 · 다음 측정 주 2027-01-03 D-7) → 샘플 1 영수증(도장 91%) → **추천 유통기한 배지**(이번 주 1위 교체 · 최근 4주 8→5→3→1 · Deco BE63 1위→2위 ▼1) → **[검거함에 보관] 클릭 → 토스트 · `.ics` 안내** → **후속 답장 대조 메모** 관찰 기록 → 첫 화면 **내 검거함(저장 1건 · 다시 열기 · `.ics` · 지우기)** → 내 문장 검거 → **`/chat` 샘플 단톡방 `.txt` 1클릭 검거**(① 4건 · ② 1분 뒤 113자 · ③ 링크 교차 · ④ TOP3) → `/status`(주간 자동 갱신 · D-n) → **모바일 390×844**(첫 화면 → 내 검거함 → `/chat` 단톡방 영수증) → 아웃트로.
+- 누계·재녹화: `python3 scripts/demo_video.py --url https://weekly-flip-radio.onrender.com --out scratch/demo_v2` (Playwright + ffmpeg). 화면 아래 캡션 바·커서·클릭 표시는 녹화용 오버레이이며 사이트 자체에는 없습니다.
+- 파일: `handoffs/🛠️-복붙-감별소-v2-s1-s4-구현-배포-영상/deliverables/copypaste-sleuth-v2-demo-1080p.mp4` (+ `intro-card.png`, `outro-card.png`, `record_demo.py`).
 
 ## 상세 — 화면과 주소
 
