@@ -157,7 +157,8 @@ class SiteTests(unittest.TestCase):
         self.assertIn("https://www.genrank.com/ko-kr/c/products-electronics-networking", html)
         self.assertIn("https://www.genrank.com/ko-kr/w/2026-53/c/products-electronics-networking", html)
         self.assertIn("https://www.genrank.com/ko-kr/e/iptime-be3600plus", html)
-        self.assertIn("https://www.genrank.com/ko-kr/q/budget-friendly-wi-fi-routers-ko", html) if False else None
+        self.assertIn("https://www.genrank.com/ko-kr/q/budget-friendly-wi-fi-routers-ko", html)
+        self.assertIn('/question/budget-friendly-wi-fi-routers-ko', html)
         # dynamic head for this receipt
         self.assertRegex(html, r"<title>[^<]*AI 복붙 의심 \d+%[^<]*복붙 감별소</title>")
         self.assertIn(f'property="og:image" content="{self.base}/og/receipt-{token}.png"', html)

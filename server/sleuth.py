@@ -481,6 +481,7 @@ def _fingerprint(index: Index, brand_names: list[str], text: str) -> dict[str, A
         line += f" · {len(tied)}개 표면 공동 1위"
     # 질문 문구 일치 (overview 최상위 질문 키워드가 본문에 실제로 등장할 때만)
     q_line = ""
+    q_slug = q_text = q_brand = None
     for b in have:
         q = index.overviews[b]["top_question"]
         if not q:
@@ -490,8 +491,10 @@ def _fingerprint(index: Index, brand_names: list[str], text: str) -> dict[str, A
         if hit and (q.get("inclusion_rate_4w") or 0) >= 0.3:
             q_line = (f"질문 일치: ‘{q['text']}’ — {b} 4주 언급률 "
                       f"{round((q.get('inclusion_rate_4w') or 0) * 100, 1):g}% (본문 키워드: {', '.join(hit[:2])})")
+            q_slug, q_text, q_brand = q.get("slug"), q["text"], b
             break
     return {"available": True, "line": line, "question_line": q_line,
+            "question_slug": q_slug, "question_text": q_text, "question_brand": q_brand,
             "surface": best["name"], "ratio": round(best["ratio"], 3),
             "mentions": best["mentions"], "trials": best["trials"],
             "tied": [t["name"] for t in tied] if len(tied) > 1 else [],

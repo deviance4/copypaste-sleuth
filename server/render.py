@@ -377,7 +377,13 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
 </article>"""
 
     fp = res["fingerprint"]
-    fp_q = f'<p class="fingerprint-q">{esc(fp["question_line"])}</p>' if fp.get("question_line") else ""
+    fp_q = ""
+    if fp.get("question_line"):
+        fp_q = f'<p class="fingerprint-q">{esc(fp["question_line"])}'
+        if fp.get("question_slug"):
+            fp_q += (f' <a href="/question/{esc(fp["question_slug"])}">질문 기록 →</a> '
+                     f'{_ext(genrank_question_url(fp["question_slug"]), "GenRank.com 질문 ↗")}')
+        fp_q += "</p>"
     sample_note = ""
     if is_sample and sample:
         sample_note = (f'<p class="sample-note">샘플 {sample["n"]} · {esc(sample["label"])} — '
