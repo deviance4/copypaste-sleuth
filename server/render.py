@@ -226,7 +226,7 @@ def _evidence_lines(res: dict, week: str) -> str:
         rank_lines.append(
             f'<li><span class="rk mono">{p["rank"]}위</span> '
             f'<a href="{esc(genrank_entity_url(p["brand_slug"]))}" target="_blank" rel="noopener">{esc(p["brand"])}</a> '
-            f'<span class="score mono">{num(p["score"])}</span>{flag}</li>'
+            f'<span class="score mono">{num(p["score"], 3)}점</span>{flag}</li>'
         )
     others = ""
     if len(res["categories"]) > 1:
@@ -237,15 +237,31 @@ def _evidence_lines(res: dict, week: str) -> str:
                         f'<span class="mono">{c["score"]}점</span> · {names} '
                         f'{_ext(genrank_category_url(c["key"]), "GenRank.com ↗")}</li>')
         others = f'<p class="other-title">다른 카테고리에서도 겹침</p><ul class="other-cats">{"".join(bits)}</ul>'
+    # 계산 줄: 1위 카테고리 점수 + 다른 카테고리 보정(10%·5%) + 상한 96 → 도장 지수와 암산이 맞도록
+    calc_parts = list(best["parts"])
+    cat_list = res["categories"]
+    extra = 0
+    if len(cat_list) > 1:
+        extra = round(0.10 * cat_list[1]["score"] + (0.05 * cat_list[2]["score"] if len(cat_list) > 2 else 0))
+        extra_bits = [f'{cat_list[1]["name"]} {cat_list[1]["score"]}점 × 10%']
+        if len(cat_list) > 2:
+            extra_bits.append(f'{cat_list[2]["name"]} {cat_list[2]["score"]}점 × 5%')
+        calc_parts.append(f'다른 카테고리 보정 +{extra} ({" · ".join(extra_bits)})')
+    subtotal = best["raw"] + extra
+    calc_text = " · ".join(calc_parts) + f" = {subtotal}"
+    if res["echo"] < subtotal:
+        calc_text += f" → 상한 {res['echo']}"
+    top_label = f"TOP{len(best['ranked'])}"
+    top_josa = sleuth_mod.josa(top_label, "와", "과")
     return f"""
   <div class="cat-match">
     <p class="cat-match-head">
       <a href="/category/{esc(best['key'])}"><strong>{esc(best['name'])}</strong></a>
-      <span class="mono">TOP{len(best['ranked'])}</span>와
-      <strong>같은 순서 {best['lis']}/{best['n']}</strong> 일치
+      <span class="mono">{top_label}</span>{top_josa}
+      <span class="nowrap"><strong>같은 순서 {best['lis']}/{best['n']}</strong> 일치</span>
     </p>
     <ol class="rank-lines">{''.join(rank_lines)}</ol>
-    <p class="calc mono">계산: {esc(' · '.join(best['parts']))}</p>
+    <p class="calc mono">계산: {esc(calc_text)}</p>
     <p class="match-links">
       {_ext(genrank_category_url(best['key']), f"GenRank.com {best['name']} →")}
       {_ext(genrank_edition_category_url(week, best['key']), f"{week_code(week)} 에디션 →")}
@@ -292,7 +308,7 @@ def _brand_lines(res: dict, week: str) -> str:
         if recs:
             r = recs[0]
             rec_html = (f'<a href="/category/{esc(r["category_key"])}">{esc(r["category_name"])}</a> '
-                        f'<span class="mono">{r["rank"]}위 · {num(r["score"])}</span>')
+                        f'<span class="mono">{r["rank"]}위 · {num(r["score"], 3)}점</span>')
             links = (_ext(genrank_entity_url(r["slug"]), "GenRank.com 브랜드 ↗") + " "
                      + _ext(genrank_category_url(r["category_key"]), "카테고리 ↗"))
             if len(recs) > 1:
@@ -469,8 +485,8 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     best_cat = res["categories"][0] if res["categories"] else None
     echo_summary = f'<span class="mono">순열 복붙 지수 {res["echo"]}/100</span>'
     if best_cat:
-        echo_summary += (f' · {esc(best_cat["name"])} TOP{len(best_cat["ranked"])} 같은 순서 '
-                         f'<strong class="mono">{best_cat["lis"]}/{best_cat["n"]}</strong>')
+        echo_summary += (f' · {esc(best_cat["name"])} TOP{len(best_cat["ranked"])} '
+                         f'<span class="nowrap">같은 순서 <strong class="mono">{best_cat["lis"]}/{best_cat["n"]}</strong> 일치</span>')
     return f"""
 <article class="receipt" id="{esc(uid)}" aria-label="검거 영수증 — {esc(stamp['label'])} {stamp['score']}%">
   <div class="receipt-tear" aria-hidden="true"></div>
@@ -566,7 +582,7 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
 <form class="sleuth-form" method="post" action="/sleuth" id="sleuth-form" aria-label="추천 문장 검거">
   <label class="sr-only" for="text">추천 문장</label>
   <textarea id="text" name="text" rows="2" maxlength="600" required
-    placeholder="예) 공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아."></textarea>
+    placeholder="예) 요즘 공유기는 ipTIME BE3600plus가 좋대. 커피는 스타벅스가 낫고."></textarea>
   <div class="form-row">
     <button type="submit" class="btn btn-primary btn-big" id="sleuth-submit">검거하기</button>
     <span class="form-hint mono" id="char-count">0/600 · 서버 저장 안 함</span>
@@ -674,7 +690,7 @@ def receipt_page_body(res: dict, week: str, state: str = "", site_url: str = "")
     bar_mid = ('<span class="topbar-title">검거 영수증 · 매칭 0건</span>' if empty_hit
                else '<span class="topbar-title">검거 영수증</span>')
     img_link = ('' if empty_hit else
-                f'<a class="topbar-link" href="/og/receipt-{esc(rid)}.png" target="_blank" rel="noopener">영수증 이미지</a>')
+                f'<a class="topbar-link" href="/og/receipt-{esc(rid)}.png" download="copypaste-sleuth-receipt.png">PNG 저장</a>')
     return f"""
 <article class="receipt-page">
   <nav class="topbar" aria-label="영수증 상단 바">
@@ -720,7 +736,7 @@ def category_body(cat: dict, flip: dict | None, week: str, multi_brands: list[di
         items.append(
             f'<li class="rank-item"><span class="rank-no mono">{r["rank"]}</span> '
             f'<span class="rank-main"><a href="/brand/{esc(r["slug"])}">{esc(r["name"])}</a> '
-            f'<span class="score mono">{num(r["score"])}</span>{extra}{prev}</span> '
+            f'<span class="score mono">{num(r["score"], 3)}점</span>{extra}{prev}</span> '
             f'<span class="rank-links">{_ext(genrank_entity_url(r["slug"]), "GenRank.com 브랜드 ↗")}</span></li>'
         )
     flip_html = ""

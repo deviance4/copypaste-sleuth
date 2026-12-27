@@ -567,8 +567,8 @@ def _alerts(index: Index, brand_names: list[str], matched_set: set[str]) -> list
                     add("photo", "초박빙",
                         f"{cat['name']} 1·2위 {cat['gap']:.2f}점 차 ({cat['gap_pct']:.2f}%)",
                         cat_key=cat["key"],
-                        detail=f"1위 {cat['ranked'][0]['name']} {cat['ranked'][0]['score']:.2f} · "
-                               f"2위 {cat['ranked'][1]['name']} {cat['ranked'][1]['score']:.2f}")
+                        detail=f"1위 {cat['ranked'][0]['name']} {cat['ranked'][0]['score']:.3f} · "
+                               f"2위 {cat['ranked'][1]['name']} {cat['ranked'][1]['score']:.3f}")
                 if r["rank"] == 1 and cat["dominant"]:
                     add("dominant", "독주",
                         f"{brand} {cat['dominance']:.1f}% — {cat['name']} 상위 3곳 점수의 1위 점유율",

@@ -571,8 +571,10 @@
   function runLabel(run) {
     return "<strong>" + esc(run.cat_name) + " " + esc(runRange(run)) + "</strong>";
   }
-  function runChain(run) {
-    return run.brands.map(function (b) { return '<mark class="hl">' + esc(b) + "</mark>"; }).join(" → ");
+  function runChain(run, useHl) {
+    return run.brands.map(function (b) {
+      return useHl ? '<mark class="hl">' + esc(b) + "</mark>" : "<strong>" + esc(b) + "</strong>";
+    }).join(" → ");
   }
   function runScoreList(run) {
     return "<ol class=\"run-score-list mono\">" + run.brands.map(function (b, i) {
@@ -609,18 +611,31 @@
     }).join(" · ");
     var repHtml = "";
     if (res.runs.rep) {
+      var otherRuns = (res.runs.events || []).filter(function (e) { return e.idx !== res.runs.rep.idx; });
+      var otherHtml = "";
+      if (otherRuns.length) {
+        var otherCounts = {};
+        otherRuns.forEach(function (e) { otherCounts[e.speaker] = (otherCounts[e.speaker] || 0) + 1; });
+        var otherBy = Object.keys(otherCounts).map(function (k) { return "화자 " + esc(k) + " " + otherCounts[k] + "건"; }).join(" · ");
+        otherHtml = '<details class="run-evidence"><summary>나머지 ' + otherRuns.length + '건 모두 보기 (' + otherBy + ')</summary>' +
+          otherRuns.map(function (e) {
+            return '<div class="chat-run-item"><p class="chat-quote-line">' + highlightChat(e.text, e.matches) + "</p>" +
+              '<p class="chat-evidence">' + runLabel(e.run) + " — " + runChain(e.run, false) + " · 화자 " + esc(e.speaker) + "</p>" +
+              runScoreList(e.run) + "</div>";
+          }).join("") + "</details>";
+      }
       repHtml = '<p class="chat-quote-line">' + highlightChat(res.runs.rep.text, res.runs.rep.matches) + "</p>" +
-        '<p class="chat-evidence">' + runLabel(res.runs.rep.run) + " — " + runChain(res.runs.rep.run) + " · 화자 " + esc(res.runs.rep.speaker) + "</p>" +
-        runEvidenceDetails(res.runs.rep.run);
+        '<p class="chat-evidence">' + runLabel(res.runs.rep.run) + " — " + runChain(res.runs.rep.run, false) + " · 화자 " + esc(res.runs.rep.speaker) + "</p>" +
+        runEvidenceDetails(res.runs.rep.run) + otherHtml;
     } else {
       repHtml = '<p class="chat-evidence">같은 카테고리 브랜드 2곳 이상이 GenRank 순위 순서 그대로 나온 메시지가 없어요.</p>';
     }
     var qaHtml = res.qa.length ? '<ul class="chat-list chat-qa-list">' + res.qa.map(function (q) {
       return "<li><p class=\"chat-qa-head\"><strong>화자 " + esc(q.ask) + " 질문 → 화자 " + esc(q.reply) + "</strong> · " + esc(q.diffLabel) + " · " + q.chars + "자</p>" +
-        '<p class="chat-evidence">' + runLabel(q.run) + " — " + runChain(q.run) + "</p>" +
+        '<p class="chat-evidence muted">질문: ' + esc(q.askText.slice(0, 60)) + "</p>" +
+        '<p class="chat-evidence">' + runLabel(q.run) + " — " + runChain(q.run, true) + "</p>" +
         '<details class="run-evidence"><summary>답장 원문·순위표 근거 보기 (GenRank 점수)</summary>' +
-        '<p class="chat-quote-line">' + highlightChat(q.replyText, q.matches) + "</p>" + runScoreList(q.run) + "</details>" +
-        '<p class="chat-evidence muted">질문: ' + esc(q.askText.slice(0, 60)) + "</p></li>";
+        '<p class="chat-quote-line">' + highlightChat(q.replyText, q.matches) + "</p>" + runScoreList(q.run) + "</details></li>";
     }).join("") + "</ul>" : '<p class="chat-evidence">2분 안에 80자 이상으로 순위대로 답장한 경우가 없어요.</p>';
 
     var suspicion = {};
@@ -685,7 +700,7 @@
       '</header><hr class="dash">' +
       '<section class="receipt-quote"><p class="receipt-label">대화 요약 <span class="label-sub">' + srcNote + '화자는 A/B/C 익명</span></p>' +
       '<p class="quote-text">대화 ' + res.messages + '개 · 화자 ' + res.speakers + '명 · ' + fmtDate(res.dateFrom) + (res.dateTo && (res.dateFrom && res.dateFrom.join() !== res.dateTo.join()) ? "~" + fmtDate(res.dateTo) : "") + '</p>' +
-      '<details class="chat-debug"><summary>로컬 파싱 상세 (서버 전송 0B)</summary>' +
+      '<details class="chat-debug"><summary>로컬 파싱 상세 보기</summary>' +
       '<p class="quote-count mono">형식 ' + esc(res.format) + ' · 시스템 줄 ' + res.skipped + '개 제외 · 매칭 변형 ' + res.present + '개 · 시각은 분 단위</p></details></section>' +
       stampHtml +
       '<hr class="dash">' +

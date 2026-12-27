@@ -141,7 +141,7 @@ class SiteTests(unittest.TestCase):
         self.assertIn("data-copy", js)
         # 단톡방 영수증 리모델링: 판정 도장 · 접힌 파서 로그 · '~위 순서 일치' + 화살표 체인 · 단위 라벨
         for needle in ("chat-stamp", "최다 의심", "chat-debug", "로컬 파싱 상세", "위 순서 일치", "→",
-                       "run-evidence", "순위표 근거 보기 (GenRank 점수)", "점</li>"):
+                       "run-evidence", "순위표 근거 보기 (GenRank 점수)", "점</li>", "나머지 ", "모두 보기"):
             self.assertIn(needle, js, needle)
         self.assertNotIn('last + "위 그대로"', js)
         self.assertNotIn("runEvidence(q.run)", js)
@@ -191,6 +191,12 @@ class SiteTests(unittest.TestCase):
         self.assertNotIn('aria-label="순열 복붙 지수"', html)
         self.assertNotIn('class="block-title">순열 복붙 지수', html)
         self.assertIn('class="block-title">순위 대조 근거</h3>', html)
+        # 계산 줄이 도장 지수와 산술적으로 맞음: 54 + 24 + 10 + 다른 카테고리 보정 3 = 91
+        self.assertIn("44.965점", html)
+        self.assertIn("다른 카테고리 보정 +3", html)
+        self.assertIn("= 91", html)
+        self.assertIn(">TOP10</span>과", html)
+        self.assertNotIn(">TOP10</span>와", html)
         # 면책 5줄은 details 로 접힘
         self.assertIn('<details class="fineprint">', html)
         self.assertIn("판정 기준 및 유의사항", html)
