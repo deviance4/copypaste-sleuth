@@ -8,6 +8,7 @@ SSR 웹 앱 + 주간 측정 감지 폴러 + SQLite 저장소 + 60초 한국어 �
 - 이번 주 편성(2026-12-27 측정): `docs/episode-2026-12-27.md` — TTS 음성 실측 **55.87초** 타임스탬프 포함
 - GitHub 공개 저장소: <https://github.com/deviance4/weekly-flip-radio>
 - Render 무료 배포 (HTTPS): <https://weekly-flip-radio.onrender.com> — `render.yaml` Blueprint, free plan (콜드 스타트 후 첫 응답 ~50초)
+- 시연 영상 (YouTube 공개 · 1:28 · 1920×1080): <https://youtu.be/AEKYg8PBSgc> — 라이브 배포본을 `scripts/demo_video.py`(Playwright)로 사람이 쓰는 순서 그대로 조작해 녹화하고, 재생 버튼을 누른 순간에 맞춰 실제 TTS 음성(55.87초)을 입혀 합성
 - 설계·대본 교차검증 기록(Muse · Gemini Neon/높음): `docs/cross-validation.md`
 - 스크린샷: `docs/screenshots/` (데스크톱 1440px · 모바일 390px, headless Chromium 실캡처)
 
@@ -71,6 +72,11 @@ python3 scripts/screenshots.py          # docs/screenshots/*.png  (pip install p
 
 # (5) TTS 음성 합성 뒤 — 실측 길이로 자막 타임스탬프 재계산 (ffprobe로 길이 측정, DB의 episodes 갱신)
 python3 scripts/apply_audio.py --week 2026-12-27 --voice ko-kr-podcaster-9
+
+# (6) 시연 영상 원본 녹화 — 라이브 배포본을 헤드리스 Chromium으로 조작 (Playwright 필요, 약 88초)
+python3 scripts/demo_video.py --url https://weekly-flip-radio.onrender.com --out scratch/demo
+#   → scratch/demo/<hash>.webm (1920×1080·25fps) + events.json(재생 클릭·오디오 종료 시각)
+#   녹화본에 assets/audio/2026-12-27.mp3를 events.json의 재생 클릭 시각에 맞춰 ffmpeg로 얹습니다.
 ```
 
 환경 변수: `GENRANK_API_KEY`(수집기 전용 — SSR 서버는 API를 호출하지 않아 배포 서비스에는 필요 없음), `WFR_DB`(기본 `data/flips.db`), `PORT`(호스팅 플랫폼이 주입; 설정되면 `0.0.0.0`에 바인딩하고 `WFR_PORT`보다 우선), `WFR_HOST`·`WFR_PORT`(로컬 기본 `127.0.0.1:8000`), `WFR_PUBLIC_URL`(canonical·OG·RSS 절대 URL; 없으면 `RENDER_EXTERNAL_URL`, 그다음 요청 Host·`X-Forwarded-Proto` 사용), `WFR_FONT_DIR`(OG 카드용 Noto CJK KR 폰트 폴더; 없으면 `assets/fonts/` → 시스템 글꼴 폴더 자동 탐색), `WFR_SEED`(기본 `seed/flips.seed.json`). `.env.example` 참고.
@@ -216,19 +222,20 @@ GenRank.com 응답의 숫자를 그대로 옮기는 데서 그치지 않고, **�
 - **음성 합성(TTS)**: 대본 6줄을 한국어 뉴럴 보이스 `ko-kr-podcaster-9`로 합성해 MP3로 인코딩(24kHz 모노 64kbps, 447,596바이트, 실측 **55.87초**). 합성 뒤 실측 길이에 맞춰 자막 타임스탬프를 비례 재계산(`scripts/apply_audio.py`)했고, 음성 파일 자체는 `.gitignore`로 저장소에서 제외했습니다.
 - **스크린샷**: Playwright + Chromium 헤드리스(로컬 실행)로 실캡처.
 - **사람이 한 일**: 작품 확정, 2026-12-27 실제 API 수집 방향과 한도 절약 기준 제시, 머지·배포·제출 판단.
-- **아직 안 한 것**: 시연 영상·공모전 제출. (TTS 합성·GitHub 공개 저장소 푸시·Render 무료 배포는 완료 — <https://weekly-flip-radio.onrender.com>)
+- **시연 영상**: 라이브 배포본(<https://weekly-flip-radio.onrender.com>)을 Playwright 헤드리스 Chromium으로 조작해 녹화(`scripts/demo_video.py`) — 1920×1080·25fps·88초. 앞뒤 타이틀 카드와 화면 아래 자막 바·커서 표시는 녹화용 오버레이입니다. 재생 버튼을 누른 시각에 맞춰 실제 TTS 음성(55.87초)을 ffmpeg로 입혔고, YouTube에 공개로 올렸습니다: <https://youtu.be/AEKYg8PBSgc>
+- **공모전 제출**: GenRank.com 공모전 2027 개발 트랙, 참가 번호 `0847` (마감 2027-01-11 23:59) — 배포 주소·이 커밋·시연 영상·설명 제출.
 
 ## 12. 알려진 한계와 다음 단계
 
 1. **음성 TTS 합성(완료)**: `data/audio/2026-12-27.mp3` — **55.87초**, `ko-kr-podcaster-9`. 서버가 `GET /audio/2026-12-27.mp3`로 Range `206` 서빙하고, 플레이어는 `<audio>` 재생 위치에 맞춰 자막을 넘깁니다(음성이 없는 회차는 60초 타이머 폴백). 다만 주간 TTS 합성은 아직 `scripts/apply_audio.py` 수동 실행 단계입니다.
 2. **표본 확대**: 오늘은 일요일 한도 때문에 10개 카테고리만 수집(622개 중). 평일 `poller.py scan --max 120`으로 넓히고, `tracked_categories`가 늘면 구독 목록도 자동으로 늘어납니다.
-3. **GitHub 연결·배포(완료)**: 공개 저장소 <https://github.com/deviance4/weekly-flip-radio>(`main`) · Render 무료 Web Service <https://weekly-flip-radio.onrender.com> (`render.yaml` Blueprint, Free, region singapore, `main` autoDeploy, 서비스 ID `srv-dco8udkipgvc73emkji0`). `WFR_PUBLIC_URL`을 설정해 canonical·og:image·RSS·.ics가 HTTPS 절대 URL로 나옵니다. 무료 인스턴스는 15분 유휴 후 슬립(첫 응답 콜드 스타트)이고 디스크가 휘발성이라 재시작 때마다 `seed/flips.seed.json`에서 DB를 재구성합니다. 다음 주 회차는 로컬 수집기 → `scripts/build_public_seed.py` → 커밋·푸시로 반영합니다. 시연 영상·공모전 제출은 아직 하지 않았습니다.
+3. **GitHub 연결·배포(완료)**: 공개 저장소 <https://github.com/deviance4/weekly-flip-radio>(`main`) · Render 무료 Web Service <https://weekly-flip-radio.onrender.com> (`render.yaml` Blueprint, Free, region singapore, `main` autoDeploy, 서비스 ID `srv-dco8udkipgvc73emkji0`). `WFR_PUBLIC_URL`을 설정해 canonical·og:image·RSS·.ics가 HTTPS 절대 URL로 나옵니다. 무료 인스턴스는 15분 유휴 후 슬립(첫 응답 콜드 스타트)이고 디스크가 휘발성이라 재시작 때마다 `seed/flips.seed.json`에서 DB를 재구성합니다. 다음 주 회차는 로컬 수집기 → `scripts/build_public_seed.py` → 커밋·푸시로 반영합니다. 시연 영상(YouTube 공개)과 공모전 제출(개발 트랙·참가 번호 0847)까지 마쳤습니다.
 4. **아카이브 누적**: 다음 주 측정이 쌓이면 `/archive`와 `/episode/{week}`에 회차가 추가됩니다(테이블·라우트는 지금 그대로 동작).
 
 ## 13. GitHub 공개 저장소
 
 - 저장소: <https://github.com/deviance4/weekly-flip-radio> (public, 기본 브랜치 `main`)
-- 포함: 소스(`collector/`·`server/`·`common/`·`scripts/`·`tests/`), 문서(`README.md`, `docs/`), 스크린샷(`docs/screenshots/`), systemd 유닛, `.env.example`, Render 배포 설정(`render.yaml`·`requirements.txt`), 공개 시드(`seed/flips.seed.json` — 공개 응답 테이블 9개만), 이번 주 공개 음성(`assets/audio/2026-12-27.mp3`)
+- 포함: 소스(`collector/`·`server/`·`common/`·`scripts/`·`tests/`), 문서(`README.md`, `docs/`), 스크린샷(`docs/screenshots/`), 시연 녹화 스크립트(`scripts/demo_video.py`), systemd 유닛, `.env.example`, Render 배포 설정(`render.yaml`·`requirements.txt`), 공개 시드(`seed/flips.seed.json` — 공개 응답 테이블 9개만), 이번 주 공개 음성(`assets/audio/2026-12-27.mp3`)
 - 제외(`.gitignore`): `data/flips.db`·`data/raw/`·`data/audio/`(로컬 합성 출력)·`.env`·`*.key`·`assets/fonts/`(빌드 시 다운로드)·`__pycache__/`·`scratch/`·`.cache/` — 저장소에는 API 키·개인정보·수집 로그(`api_calls`)·ETag 본문 캐시(`http_cache`)가 들어가지 않습니다.
 - 공개 전 점검: 추적 파일 전체를 API 키 접두사·전화번호·이메일·생년월일·주소·비밀번호 패턴으로 전수 검색해 0건을 확인했습니다. `scripts/build_public_seed.py`도 시드를 쓸 때 키 접두사·`Bearer` 헤더·이메일·전화번호·주민번호 패턴을 스캔해 걸리면 실패합니다.
 
