@@ -8,7 +8,7 @@ Python 표준 라이브러리 SSR 웹 앱 + SQLite 공개 시드 + 감열지 영
 
 - 라이브 배포 (HTTPS): <https://weekly-flip-radio.onrender.com> — Render 무료 Web Service, `main` 자동 배포 (무료 인스턴스는 15분 유휴 후 슬립 · 첫 접속 콜드 스타트)
 - GitHub 공개 저장소: <https://github.com/deviance4/weekly-flip-radio> (`main`)
-- 시연 영상 (YouTube 공개): {{VIDEO_URL}}
+- 시연 영상 (YouTube 공개 · 1:12 · 1920×1080): <https://youtu.be/DIVBVxaRmFg> — 라이브 배포본을 Playwright로 조작해 녹화(`scripts/demo_video.py`)
 - 측정 주 **2026-12-27** · 데이터 출처 **GenRank.com** 공개 API v2
 
 ## 모바일 390×844 실캡처 (headless Chromium, 2026-12-27)
@@ -310,7 +310,16 @@ python3 scripts/demo_video.py --url https://weekly-flip-radio.onrender.com --out
 
 ## 10. 시연 영상
 
-{{VIDEO_SECTION}}
+- **URL**: <https://youtu.be/DIVBVxaRmFg> — 채널 `ball pen4`(@ballpen4481), 제목 **"[GenRank 공모전 2027 개발 트랙] 복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임? (시연 영상)"**, **공개** 상태 · 1:12 표시(실측 71.3초) · 1920×1080 · 25fps · H.264 · 6.8MB.
+- **파일**: `handoffs/🕵️-복붙-감별소-전면-리빌드-재제출/deliverables/copypaste-sleuth-demo-1080p.mp4` (+ `intro-card.png`, `outro-card.png`, `record_demo.py`).
+- **구성** (모두 실제 라이브 `https://weekly-flip-radio.onrender.com` 화면을 Playwright 헤드리스 Chromium으로 사람이 쓰는 순서대로 조작해 녹화):
+  1. 타이틀 카드 → **첫 화면 3초 훅**(입력창 + 샘플 3종 버튼 + 샘플 검거 영수증 3장)
+  2. 샘플 1 지인 카톡 — 형광펜 + `AI 복붙 의심 91%` 도장 → 순열 복붙 지수(같은 순서 2/2 · 0.13점 차 초박빙 +10) → 표면 지문 1줄 · 경보 배지
+  3. 내 문장(`공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아. 커피는 스타벅스가 낫고.`)을 붙여넣고 `검거하기` → 검거 영수증(커피 0.05% 초박빙 배지까지)
+  4. **되묻기 질문 3줄 복사** → 토스트 → **동시 언급·대안 브랜드 열기** → 1200×630 **동적 OG 이미지**
+  5. `?state=empty` 빈 결과 · `?state=error` 오류 폴백 배너 → 카테고리 원문 링크 → `/status`(API 경로 4개 · 키 격리 · 상태 링크)
+  6. **모바일 390×844** — 첫 화면 → 검거 영수증(형광펜·도장·지수) → 되묻기 질문 3줄 버튼 탭 + 토스트 → 아웃트로 카드
+- **재녹화**: `python3 scripts/demo_video.py --url https://weekly-flip-radio.onrender.com --out scratch/demo` (Playwright + ffmpeg). 화면 아래 캡션 바·커서·클릭 링크는 녹화용 오버레이이며 사이트 자체에는 없습니다. 음성은 넣지 않았습니다.
 
 ## 11. 쓴 도구와 AI가 한 범위 (남의 자료)
 

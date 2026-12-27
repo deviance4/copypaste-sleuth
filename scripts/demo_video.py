@@ -192,7 +192,7 @@ class Driver:
         time.sleep(dur + wait)
 
 
-def record_desktop(browser, url: str, out: pathlib.Path, notes: list[str], pause_scale: float = 1.0):
+def record_desktop(browser, url: str, out: pathlib.Path, notes: list[str]):
     global _BASE_URL
     _BASE_URL = url
     ctx = browser.new_context(viewport={"width": 1920, "height": 1080}, locale="ko-KR",
@@ -202,105 +202,108 @@ def record_desktop(browser, url: str, out: pathlib.Path, notes: list[str], pause
     d = Driver(page, "desktop", notes)
     t0 = time.time()
 
+    def stamp(step: str) -> None:
+        notes.append(f"{time.time():.2f} [{step}] +{time.time() - t0:.1f}s")
+
     d.cap("01", "첫 화면 — 아무것도 입력 안 해도 샘플 검거 영수증 3장이 열려 있다")
-    page.goto(url + "/", wait_until="networkidle", timeout=120_000)
-    time.sleep(0.6)
-    page.evaluate("() => window.__cap && window.__cap('01', '친구가 카톡으로 보낸 그 추천, AI 복붙임? — 입력창 + 샘플 3종')")
-    time.sleep(2.6)
-    d.move(820, 700, 0.6)
-    time.sleep(0.4)
+    page.goto(url + "/", wait_until="domcontentloaded", timeout=120_000)
+    page.wait_for_selector("#sample-1", timeout=120_000)
+    time.sleep(0.3)
+    page.evaluate("() => window.__cap && window.__cap('01', '친구가 카톡으로 보낸 그 추천, AI 복붙임? — 입력창 + 샘플 3종 버튼')")
+    time.sleep(2.4)
+    d.move(820, 700, 0.4)
+    time.sleep(0.2)
+    stamp("01 home")
 
     d.cap("02", "샘플 1 · 지인 카톡 — 형광펜 브랜드 + 「AI 복붙 의심 91%」 도장")
-    d.scroll_sel("#sample-1", 90, 0.9, 2.8)
-    d.move(1150, 690, 0.9)
-    time.sleep(0.8)
+    d.scroll_sel("#sample-1", 70, 0.7, 2.2)
+    d.move(1150, 690, 0.5)
+    stamp("02 sample1")
 
     d.cap("03", "순열 복붙 지수 — 공유기 TOP10과 같은 순서 2/2 + 1·2위 0.13점 차 초박빙 (+10)")
-    d.scroll_sel("#sample-1 .cat-match", 260, 0.9, 2.8)
-    d.move(1250, 720, 0.8)
-    time.sleep(0.6)
+    d.scroll_sel("#sample-1 .cat-match", 240, 0.7, 2.6)
+    d.move(1250, 700, 0.5)
+    stamp("03 echo")
 
-    d.cap("04", "표면 지문 1줄 · 경보 배지 — 6개 AI 비교표 없이 한 줄 + 실제 데이터 배지만")
-    d.scroll_sel("#sample-1 .badges", 430, 0.9, 2.8)
-    d.move(1100, 760, 0.8)
-    time.sleep(0.6)
-
-    d.cap("05", "샘플 2 · 협찬 의심 블로그 — 러닝화 1·2·3위 그대로 나열 → 96%")
-    d.scroll_sel("#sample-2", 90, 1.0, 2.2)
-    d.scroll_sel("#sample-2 .stamp-row", 300, 0.8, 1.8)
-
-    d.cap("06", "샘플 3 · 대행사 사내 툴 제안서 — Notion·Asana·피그마 → 일부 겹침 82%")
-    d.scroll_sel("#sample-3", 90, 1.0, 2.0)
-    d.scroll_sel("#sample-3 .stamp-row", 280, 0.8, 1.6)
+    d.cap("04", "표면 지문 1줄 · 경보 배지 — 6개 AI 비교표 없이 한 줄 + 실제 데이터 배지만 (샘플 2·3도 바로 아래)")
+    d.scroll_sel("#sample-1 .badges", 400, 0.7, 2.4)
+    d.move(1100, 740, 0.5)
+    stamp("04 badges")
 
     # paste a real recommendation on the home form
-    d.cap("07", "내 문장 붙여넣기 — 공유기·러닝화·커피 추천을 입력하고 「검거하기」")
-    d.scroll_y(0, 0.9, 0.8)
+    d.cap("05", "내 문장 붙여넣기 — 공유기·러닝화·커피 추천을 입력하고 「검거하기」")
+    d.scroll_y(0, 0.6, 0.3)
     text = "공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아. 커피는 스타벅스가 낫고."
     box = page.evaluate("() => { const r = document.querySelector('#text').getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }")
-    d.move(box["x"], box["y"], 0.6)
+    d.move(box["x"], box["y"], 0.4)
     page.click("#text")
-    page.keyboard.type(text, delay=26)
-    time.sleep(0.5)
-    d.click_sel("#sleuth-submit", wait=1.2, settle="load")
-    time.sleep(1.2)
+    page.keyboard.type(text, delay=14)
+    time.sleep(0.2)
+    d.click_sel("#sleuth-submit", wait=0.5, settle="domcontentloaded")
+    page.wait_for_selector(".stamp-row", timeout=60_000)
+    time.sleep(0.6)
+    stamp("05 paste→receipt")
 
-    d.cap("08", "검거 영수증 — 형광펜 + 도장 + 순열 복붙 지수 (커피 0.05% 초박빙 배지까지)")
-    d.move(1180, 740, 0.8)
-    time.sleep(2.2)
-    d.scroll_sel(".cat-match", 210, 0.9, 2.6)
-    d.scroll_sel(".badges", 380, 0.9, 2.6)
+    d.cap("06", "검거 영수증 — 형광펜 + 도장 + 순열 복붙 지수 (커피 0.05% 초박빙 배지까지)")
+    d.move(1180, 720, 0.5)
+    time.sleep(1.6)
+    d.scroll_sel(".cat-match", 210, 0.7, 1.9)
+    d.scroll_sel(".badges", 360, 0.7, 1.9)
+    stamp("06 receipt")
 
-    d.cap("09", "되묻기 질문 3줄 복사 → 토스트 「되묻기 질문 3줄을 복사했습니다」")
-    d.scroll_sel(".actions", 120, 0.9, 1.6)
-    d.click_sel('[data-copy="ask-r"]', wait=1.2, settle=None)
-    d.move(760, 690, 0.5)
+    d.cap("07", "되묻기 질문 3줄 복사 → 토스트 「되묻기 질문 3줄을 복사했습니다」")
+    d.scroll_sel(".actions", 110, 0.7, 0.8)
+    d.click_sel('[data-copy="ask-r"]', wait=0.4, settle=None)
+    d.move(760, 680, 0.3)
     time.sleep(1.5)
+    stamp("07 copy")
 
-    d.cap("10", "동시 언급·대안 브랜드 열기 — 함께 언급 1위와 같은 카테고리 대안(GenRank 원문 링크)")
-    d.click_sel(".alts summary", wait=0.9, settle=None)
-    d.scroll_sel(".alts .alt-list", 330, 0.9, 2.4)
-    d.move(1200, 700, 0.8)
-    time.sleep(0.5)
+    d.cap("08", "동시 언급·대안 브랜드 열기 — 함께 언급 1위와 같은 카테고리 대안(GenRank 원문 링크)")
+    d.click_sel(".alts summary", wait=0.3, settle=None)
+    d.scroll_sel(".alts .alt-list", 300, 0.7, 1.8)
+    d.move(1200, 700, 0.5)
+    stamp("08 alts")
 
-    d.cap("11", "검거 영수증 공유 — 고유 주소 /r/{id} + 1200×630 동적 OG 이미지")
-    d.scroll_sel(".share-btns", 360, 0.8, 1.2)
+    d.cap("09", "검거 영수증 공유 — 고유 주소 /r/{id} + 1200×630 동적 OG 이미지")
+    d.scroll_sel(".share-btns", 280, 0.6, 0.5)
     og_href = page.evaluate("() => { const a = [...document.querySelectorAll('.share-btns a.btn')].find(x => (x.getAttribute('href') || '').startsWith('/og/receipt-')); return a ? a.getAttribute('href') : null; }")
     box = page.evaluate("() => { const a = [...document.querySelectorAll('.share-btns a.btn')].find(x => (x.getAttribute('href') || '').startsWith('/og/receipt-')); const r = a.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }")
-    d.move(box["x"], box["y"], 0.5)
+    d.move(box["x"], box["y"], 0.3)
+    page.goto(args_url() + og_href, wait_until="domcontentloaded")
     time.sleep(0.3)
-    page.goto(args_url(url) + og_href, wait_until="load")
-    time.sleep(0.5)
-    page.evaluate("() => window.__cap && window.__cap('11', '동적 OG 이미지 (1200×630 PNG) — 링크를 공유하면 이 카드가 뜬다')")
-    time.sleep(2.4)
-    page.go_back(wait_until="load")
-    time.sleep(0.6)
+    page.evaluate("() => window.__cap && window.__cap('09', '동적 OG 이미지 (1200×630 PNG) — 링크를 공유하면 이 카드가 뜬다')")
+    time.sleep(2.0)
+    stamp("09 og")
 
-    d.cap("12", "빈 결과 상태 (?state=empty) — 매칭 0건 + [샘플로 보기] 버튼")
-    page.goto(url + "/?state=empty", wait_until="networkidle", timeout=120_000)
-    time.sleep(0.6)
-    page.evaluate("() => window.__cap && window.__cap('12', '빈 결과 상태 (?state=empty) — 매칭 0건 + 샘플로 보기')")
-    time.sleep(2.6)
+    d.cap("10", "빈 결과 상태 (?state=empty) — 매칭 0건 + [샘플로 보기] 버튼")
+    page.goto(url + "/?state=empty", wait_until="domcontentloaded", timeout=120_000)
+    time.sleep(0.3)
+    page.evaluate("() => window.__cap && window.__cap('10', '빈 결과 상태 (?state=empty) — 매칭 0건 + 샘플로 보기')")
+    time.sleep(2.1)
+    stamp("10 empty")
 
-    d.cap("13", "오류 폴백 상태 (?state=error) — SQLite 오류 배너 + 공개 시드 폴백")
-    page.goto(url + "/?state=error", wait_until="networkidle", timeout=120_000)
-    time.sleep(0.6)
-    page.evaluate("() => window.__cap && window.__cap('13', '오류 폴백 상태 (?state=error) — 오류 배너 + 공개 시드 폴백')")
-    time.sleep(2.6)
+    d.cap("11", "오류 폴백 상태 (?state=error) — SQLite 오류 배너 + 공개 시드 폴백")
+    page.goto(url + "/?state=error", wait_until="domcontentloaded", timeout=120_000)
+    time.sleep(0.3)
+    page.evaluate("() => window.__cap && window.__cap('11', '오류 폴백 상태 (?state=error) — 오류 배너 + 공개 시드 폴백')")
+    time.sleep(2.1)
+    stamp("11 error")
 
-    d.cap("14", "카테고리 원문 링크 — 측정 주 2026-12-27 · 출처: GenRank.com 인라인")
-    page.goto(url + "/category/products-electronics-networking", wait_until="networkidle", timeout=120_000)
-    time.sleep(0.6)
-    page.evaluate("() => window.__cap && window.__cap('14', '카테고리 영수증 — TOP10 + 초박빙·문어발 + GenRank.com 원문 링크')")
-    time.sleep(2.2)
-    d.scroll_y(420, 0.8, 1.6)
+    d.cap("12", "카테고리 영수증 — TOP10 + 초박빙·문어발 + GenRank.com 원문 링크")
+    page.goto(url + "/category/products-electronics-networking", wait_until="domcontentloaded", timeout=120_000)
+    time.sleep(0.3)
+    page.evaluate("() => window.__cap && window.__cap('12', '카테고리 영수증 — TOP10 + 초박빙·문어발 + GenRank.com 원문 링크')")
+    time.sleep(1.8)
+    d.scroll_y(360, 0.7, 1.1)
+    stamp("12 category")
 
-    d.cap("15", "데이터 출처·상태 — 실제 쓴 API 경로 4개 · 키 격리 · 상태 재현 링크")
-    page.goto(url + "/status", wait_until="networkidle", timeout=120_000)
-    time.sleep(0.6)
-    page.evaluate("() => window.__cap && window.__cap('15', '데이터 출처·상태 — API 경로 4개 · GENRANK_API_KEY 격리 · 상태 재현 링크')")
-    time.sleep(2.4)
-    d.scroll_y(520, 0.8, 1.6)
+    d.cap("13", "데이터 출처·상태 — 실제 쓴 API 경로 4개 · 키 격리 · 상태 재현 링크")
+    page.goto(url + "/status", wait_until="domcontentloaded", timeout=120_000)
+    time.sleep(0.3)
+    page.evaluate("() => window.__cap && window.__cap('13', '데이터 출처·상태 — API 경로 4개 · GENRANK_API_KEY 격리 · 상태 재현 링크')")
+    time.sleep(1.9)
+    d.scroll_y(420, 0.7, 1.0)
+    stamp("13 status")
 
     elapsed = time.time() - t0
     path = page.video.path()
@@ -316,26 +319,41 @@ def record_mobile(browser, url: str, out: pathlib.Path, notes: list[str]):
     page = ctx.new_page()
     page.set_default_timeout(120_000)
     d = Driver(page, "mobile", notes)
-    page.goto(url + "/", wait_until="networkidle", timeout=120_000)
-    time.sleep(0.5)
-    page.evaluate("() => window.__cap && window.__cap('16', '모바일 390×844 — 3초 훅 · 가로 넘침 없음 · 터치 타깃 44px')")
-    time.sleep(2.2)
-    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1', 60), 0.9)")
-    time.sleep(2.4)
-    page.evaluate("() => window.__cap && window.__cap('17', '모바일 검거 영수증 — 형광펜 · 도장 · 순열 복붙 지수')")
-    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1 .stamp-row', 320), 0.8)")
-    time.sleep(2.2)
-    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1 .actions', 120), 0.8)")
-    time.sleep(1.6)
-    page.evaluate("() => window.__cap && window.__cap('18', '모바일 바로 할 일 — 되묻기 질문 3줄 복사 + 토스트')")
-    tappt = page.evaluate("() => { const e = document.querySelector('[data-copy=\"ask-sample-1\"]'); const r = e.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }")
-    d.move(tappt["x"], tappt["y"], 0.5)
+    page.goto(url + "/", wait_until="domcontentloaded", timeout=120_000)
+    page.wait_for_selector("#sample-1", timeout=120_000)
+    time.sleep(0.4)
+    page.evaluate("() => window.__cap && window.__cap('14', '모바일 390×844 — 3초 훅 · 가로 넘침 없음 · 터치 타깃 44px')")
+    time.sleep(2.0)
+    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1 .stamp-row', 300), 0.7)")
+    time.sleep(1.9)
+    page.evaluate("() => window.__cap && window.__cap('15', '모바일 검거 영수증 — 형광펜 · 도장 · 순열 복붙 지수')")
+    page.evaluate("() => window.__smoothTo && window.__smoothTo(window.__scrollToSel('#sample-1 .actions', 110), 0.7)")
+    time.sleep(1.3)
+    page.evaluate("() => window.__cap && window.__cap('16', '모바일 바로 할 일 — 되묻기 질문 3줄 복사 + 토스트')")
+    tappt = page.evaluate("() => { const e = document.querySelector('[data-copy=\"ask-sample-1\"]'); const p = e.getBoundingClientRect(); return {x: p.left + p.width/2, y: p.top + p.height/2}; }")
+    d.move(tappt["x"], tappt["y"], 0.4)
     page.touchscreen.tap(tappt["x"], tappt["y"])
-    time.sleep(1.8)
+    time.sleep(1.5)
     path = page.video.path()
     ctx.close()
     notes.append(f"mobile recording -> {path}")
     return pathlib.Path(path)
+
+
+def _encode(src: list[str], out_mp4: pathlib.Path, vf: str, dur: float | None = None,
+            ss: float | None = None, speed: float = 1.0) -> None:
+    cmd = ["ffmpeg", "-y"]
+    if ss:
+        cmd += ["-ss", f"{ss}"]
+    if dur is not None:
+        cmd += ["-loop", "1", "-t", f"{dur}", "-i", src[0]]
+    else:
+        cmd += ["-i", src[0]]
+    if abs(speed - 1.0) > 1e-6:
+        vf = vf + f",setpts=PTS/{speed:.3f}"
+    cmd += ["-vf", vf, "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-r", "25", "-video_track_timescale", "12800", str(out_mp4)]
+    run(cmd)
 
 
 def main() -> int:
@@ -363,7 +381,7 @@ def main() -> int:
     card_png(intro, "GenRank 공모전 2027 개발 트랙 · 복붙 감별소",
              "친구가 카톡으로 보낸 그 추천, AI 복붙임?",
              "추천 문장을 붙여넣으면 형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄 영수증",
-             stamp="복붙 감별소")
+             stamp=None)
     card_png(outro, "복붙 감별소 · weekly-flip-radio.onrender.com",
              "숫자는 모두 GenRank.com 공개 API v2 · 측정 주 2026-12-27",
              "순열 복붙 지수는 겹침 신호를 재는 자체 추정 지표이며 복붙 여부를 판정하지 않습니다. 출처: GenRank.com",
@@ -372,24 +390,27 @@ def main() -> int:
     card_pct = out / "card.txt"
     card_pct.write_text("ok", encoding="utf-8")
 
-    # compose: intro 2.5s + desktop + mobile (centered on paper) + outro 2.5s
-    vf_desktop = ("scale=1920:1080:force_original_aspect_ratio=decrease,"
-                  "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=0xFBF8F1,fps=25,format=yuv420p")
-    vf_mobile = "scale=-2:1080,pad=1920:1080:(ow-iw)/2:0:color=0xFBF8F1,fps=25,format=yuv420p"
-    filter_complex = (
-        f"[0:v]scale=1920:1080,format=yuv420p,fps=25,trim=duration=2.5,setpts=PTS-STARTPTS[v0];"
-        f"[1:v]{vf_desktop},setpts=PTS-STARTPTS[v1];"
-        f"[2:v]{vf_mobile},setpts=PTS-STARTPTS[v2];"
-        f"[3:v]scale=1920:1080,format=yuv420p,fps=25,trim=duration=2.5,setpts=PTS-STARTPTS[v3];"
-        f"[v0][v1][v2][v3]concat=n=4:v=1:a=0[vout]"
-    )
+    # compose: encode each segment with identical 1920×1080 25fps H.264 settings, then concat
+    seg_intro = out / "seg-intro.mp4"
+    seg_desktop = out / "seg-desktop.mp4"
+    seg_mobile = out / "seg-mobile.mp4"
+    seg_outro = out / "seg-outro.mp4"
+    _encode([str(intro)], seg_intro, "scale=1920:1080,format=yuv420p,fps=25,setsar=1", dur=2.5)
+    _encode([str(desktop)], seg_desktop,
+            "scale=1920:1080:force_original_aspect_ratio=decrease,"
+            "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=0xFBF8F1,fps=25,format=yuv420p,setsar=1", speed=1.1)
+    # Playwright mobile recording (dsf 2) leaves the 390×844 content at the top-left: crop it, then centre on paper
+    _encode([str(mobile)], seg_mobile,
+            "crop=390:844:0:0,scale=-2:1080,pad=1920:1080:(ow-iw)/2:0:color=0xFBF8F1,fps=25,format=yuv420p,setsar=1",
+            ss=0.4, speed=1.05)
+    _encode([str(outro)], seg_outro, "scale=1920:1080,format=yuv420p,fps=25,setsar=1", dur=2.5)
+    (out / "concat.txt").write_text(
+        f"file '{seg_intro}'\nfile '{seg_desktop}'\nfile '{seg_mobile}'\nfile '{seg_outro}'\n", encoding="utf-8")
     final = out / "final-1080p.mp4"
-    run(["ffmpeg", "-y", "-loop", "1", "-t", "2.5", "-i", str(intro),
-         "-i", str(desktop), "-i", str(mobile),
-         "-loop", "1", "-t", "2.5", "-i", str(outro),
-         "-filter_complex", filter_complex, "-map", "[vout]",
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(out / "concat.txt"),
          "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-         "-r", "25", "-movflags", "+faststart", str(final)])
+         "-r", "25", "-movflags", "+faststart", "-an", str(final)])
+    (out / "events.txt").write_text("\n".join(notes) + "\n", encoding="utf-8")
 
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=width,height,r_frame_rate",
                             "-of", "json", str(final)], capture_output=True, text=True)
