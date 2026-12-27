@@ -2,7 +2,7 @@
 """Takes desktop/mobile screenshots of 복붙 감별소 v2 with headless Chromium (Playwright).
 
   python3 scripts/screenshots.py [--port 8799] [--out docs/screenshots]
-  python3 scripts/screenshots.py --url https://weekly-flip-radio.onrender.com   # live deployment
+  python3 scripts/screenshots.py --url https://copypaste-sleuth.onrender.com   # live deployment
 
 Without --url it starts server/app.py on 127.0.0.1 with a temp DB seeded from
 seed/flips.seed.json. Exercises: first screen (2 tabs + 내 검거함) → sample receipt

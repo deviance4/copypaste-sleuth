@@ -3,7 +3,7 @@
 > **브랜드 점검 리포트가 아니라, 사람이 보낸 추천 대화를 포렌식해 감열지 영수증으로 찍는 도구 — 문장 1개 또는 카톡 대화방 `.txt` 통째.**
 > 카톡·블로그·제안서의 추천 문장을 붙여넣으면 GenRank.com AI 추천 순위와 대조해 형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄을 영수증 한 장으로. 카톡 대화방 내보내기(.txt)는 브라우저에서만 읽어(서버 전송 0B) 화자별 순위 그대로 나열 · 질문→답장 2분 내 장문 · 링크 패턴을 찍습니다. GenRank.com 공모전 2027 개발 트랙 참가번호 `0847` · 측정 주 **2026-12-27**.
 
-- 라이브: <https://weekly-flip-radio.onrender.com> (`/` · `/chat` · `/status`) · GitHub: <https://github.com/deviance4/weekly-flip-radio> · Render `main` 자동 배포
+- 라이브: <https://copypaste-sleuth.onrender.com> (`/` · `/chat` · `/status`) · GitHub: <https://github.com/deviance4/copypaste-sleuth> · Render `main` 자동 배포 · 구 주소 <https://weekly-flip-radio.onrender.com> 는 같은 경로로 **301** 리다이렉트
 - 시연 영상 (YouTube 공개 · 1:12 · 1920×1080 · 7.7MB): <https://youtu.be/3toouM490FM> — 제목 「[GenRank 공모전 2027 개발 트랙] 복붙 감별소 v2 — 카톡 단톡방 AI 복붙 통째 검거」 · 라이브 배포본을 Playwright로 조작해 녹화(`scripts/demo_video.py`)
 
 ## 3줄 실행
@@ -25,7 +25,7 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 | ![모바일 내 검거함](docs/screenshots/mobile-11-vault.png) | ![모바일 검거 영수증](docs/screenshots/mobile-03-receipt-top.png) |
 
 - 반응형 근거: `server/static/style.css`의 `@media (max-width: 640px)` · `html, body { overflow-x: hidden }` · 터치 타깃 `min-height: 44px` (버튼·탭·요약·입력 모두). 실측: 390×844에서 가로 넘침 `false`(홈·영수증·빈 결과·카테고리·`/chat`·`/status`), 44px 미만 컨트롤 `0개`, JS 오류 `0건`. 표(`<table>`)·그라데이션·카드 격자·6개 AI 비교표 `0건`.
-- 전체 캡처: `docs/screenshots/` — `desktop-01-home-fold` · `desktop-03-sample-receipt` · `desktop-12-chat-receipt` · `desktop-13-vault-filled` · `desktop-07-state-error` · `desktop-08-state-empty` · `desktop-10-status` · `mobile-02-home-full` · `mobile-04-receipt-full` · `mobile-10-chat-receipt-full` 등. 재캡처: `python3 scripts/screenshots.py --url https://weekly-flip-radio.onrender.com`.
+- 전체 캡처: `docs/screenshots/` — `desktop-01-home-fold` · `desktop-03-sample-receipt` · `desktop-12-chat-receipt` · `desktop-13-vault-filled` · `desktop-07-state-error` · `desktop-08-state-empty` · `desktop-10-status` · `mobile-02-home-full` · `mobile-04-receipt-full` · `mobile-10-chat-receipt-full` 등. 재캡처: `python3 scripts/screenshots.py --url https://copypaste-sleuth.onrender.com`.
 
 ## 쓴 GenRank.com API v2 경로 (전부 `Authorization: Bearer $GENRANK_API_KEY`)
 
@@ -62,7 +62,7 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 ## 상세 — 시연 영상 (1:12 · 1920×1080 · 25fps · H.264, 음성 없음)
 
 - 흐름: 인트로 카드 → 첫 화면(2탭 + 검거하기 + 샘플 3종) → 내 검거함(비어 있음 · 다음 측정 주 2027-01-03 D-7) → 샘플 1 영수증(도장 91%) → **추천 유통기한 배지**(이번 주 1위 교체 · 최근 4주 8→5→3→1 · Deco BE63 1위→2위 ▼1) → **[검거함에 보관] 클릭 → 토스트 · `.ics` 안내** → **후속 답장 대조 메모** 관찰 기록 → 첫 화면 **내 검거함(저장 1건 · 다시 열기 · `.ics` · 지우기)** → 내 문장 검거 → **`/chat` 샘플 단톡방 `.txt` 1클릭 검거**(① 4건 · ② 1분 뒤 113자 · ③ 링크 교차 · ④ TOP3) → `/status`(주간 자동 갱신 · D-n) → **모바일 390×844**(첫 화면 → 내 검거함 → `/chat` 단톡방 영수증) → 아웃트로.
-- 누계·재녹화: `python3 scripts/demo_video.py --url https://weekly-flip-radio.onrender.com --out scratch/demo_v2` (Playwright + ffmpeg). 화면 아래 캡션 바·커서·클릭 표시는 녹화용 오버레이이며 사이트 자체에는 없습니다.
+- 누계·재녹화: `python3 scripts/demo_video.py --url https://copypaste-sleuth.onrender.com --out scratch/demo_v2` (Playwright + ffmpeg). 화면 아래 캡션 바·커서·클릭 표시는 녹화용 오버레이이며 사이트 자체에는 없습니다.
 - 파일: `handoffs/🛠️-복붙-감별소-v2-s1-s4-구현-배포-영상/deliverables/copypaste-sleuth-v2-demo-1080p.mp4` (+ `intro-card.png`, `outro-card.png`, `record_demo.py`).
 
 ## 상세 — 화면과 주소

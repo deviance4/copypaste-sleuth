@@ -389,6 +389,51 @@ class SiteTests(unittest.TestCase):
                 if v is not None:
                     os.environ[k] = v
 
+    def test_legacy_domain_301_redirects_to_copypaste_sleuth(self):
+        """WFR_REDIRECT_TO 가 있으면 구 도메인은 같은 경로로 301, /healthz·/status 는 200 유지."""
+        saved = os.environ.get("WFR_REDIRECT_TO")
+        os.environ["WFR_REDIRECT_TO"] = "https://copypaste-sleuth.onrender.com"
+        opener = urllib.request.build_opener(_NoRedirect)
+        target = "https://copypaste-sleuth.onrender.com"
+
+        def raw_get(path, headers=None):
+            req = urllib.request.Request(self.base + path, headers=headers or {})
+            try:
+                with opener.open(req, timeout=15) as r:
+                    return r.status, dict(r.headers), r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, dict(e.headers), e.read()
+
+        try:
+            for path in ("/", "/chat", "/sample/1", "/r/abc", "/og/home.png", "/?state=slow"):
+                status, headers, _ = raw_get(path)
+                self.assertEqual(status, 301, path)
+                self.assertEqual(headers.get("Location"), target + path, path)
+            self.assertEqual(raw_get("/healthz")[0], 200)
+            self.assertEqual(raw_get("/status")[0], 200)
+            # POST /sleuth 는 308 로 메서드를 유지한 채 새 도메인으로
+            data = urllib.parse.urlencode({"text": "테스트 문장"}).encode()
+            req = urllib.request.Request(self.base + "/sleuth", data=data, method="POST",
+                                         headers={"Content-Type": "application/x-www-form-urlencoded"})
+            try:
+                opener.open(req, timeout=15)
+                self.fail("POST /sleuth should redirect on the legacy domain")
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, 308)
+                self.assertEqual(e.headers.get("Location"), target + "/sleuth")
+            # 이미 새 도메인으로 들어온 요청은 리다이렉트하지 않는다
+            status, _, body = raw_get("/", {"Host": "copypaste-sleuth.onrender.com"})
+            self.assertEqual(status, 200)
+            self.assertIn("복붙 감별소", body.decode("utf-8"))
+            # WFR_REDIRECT_TO 를 빼면 평소처럼 200 (로컬·새 서비스 동작)
+            os.environ.pop("WFR_REDIRECT_TO", None)
+            self.assertEqual(raw_get("/")[0], 200)
+        finally:
+            if saved is None:
+                os.environ.pop("WFR_REDIRECT_TO", None)
+            else:
+                os.environ["WFR_REDIRECT_TO"] = saved
+
     def test_bind_from_env_supports_platform_port(self):
         self.assertEqual(app_mod.bind_from_env({}), ("127.0.0.1", 8000))
         self.assertEqual(app_mod.bind_from_env({"PORT": "10000"}), ("0.0.0.0", 10000))

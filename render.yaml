@@ -7,7 +7,29 @@
 #
 # The SSR server never calls the GenRank API: the collector reads the API with
 # GENRANK_API_KEY and writes data/flips.db.
+#
+# Public URLs (2026-12-27):
+#   copypaste-sleuth        → https://copypaste-sleuth.onrender.com   (canonical)
+#   weekly-flip-radio       → https://weekly-flip-radio.onrender.com  (legacy: 301 → copypaste-sleuth,
+#                             same path & query; /healthz and /status stay 200 OK)
 services:
+  - type: web
+    name: copypaste-sleuth
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt && python3 scripts/fetch_fonts.py
+    startCommand: python3 server/app.py
+    healthCheckPath: /healthz
+    envVars:
+      # Canonical / og:image absolute URL.
+      - key: WFR_PUBLIC_URL
+        value: https://copypaste-sleuth.onrender.com
+
+  # Legacy address: keeps the old onrender.com subdomain alive and sends every visitor
+  # (except /healthz, /status) to the same path on copypaste-sleuth with 301.
   - type: web
     name: weekly-flip-radio
     runtime: python
@@ -19,10 +41,10 @@ services:
     startCommand: python3 server/app.py
     healthCheckPath: /healthz
     envVars:
-      # Canonical / og:image absolute URL. Optional: when unset the server
-      # uses Render's own RENDER_EXTERNAL_URL (https://<name>.onrender.com).
       - key: WFR_PUBLIC_URL
         sync: false
+      - key: WFR_REDIRECT_TO
+        value: https://copypaste-sleuth.onrender.com
       # Not needed by the web server (it only reads SQLite seed). Kept out of the repo;
       # set it here only if you also run the collector on this service.
       - key: GENRANK_API_KEY

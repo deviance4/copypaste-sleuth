@@ -58,6 +58,30 @@ class Handler(BaseHTTPRequestHandler):
     def _conn(self):
         return dbm.connect(self.db_file)
 
+    # 구 도메인 인스턴스에서 200을 유지하는 경로(헬스체크·상태 페이지)
+    LEGACY_PASS_PATHS = ("/healthz", "/status")
+
+    def _legacy_redirect_target(self, path: str) -> str | None:
+        """WFR_REDIRECT_TO 가 설정된 구 도메인 인스턴스에서 같은 경로로 301 보낼 주소.
+
+        예) weekly-flip-radio.onrender.com → https://copypaste-sleuth.onrender.com
+        `/healthz`·`/status` 는 200 OK 로 남겨 Render 헬스체크와 상태 확인을 통과시킨다.
+        대상 호스트로 들어온 요청은 되돌리지 않는다(리다이렉트 루프 방지).
+        """
+        target = os.environ.get("WFR_REDIRECT_TO", "").strip().rstrip("/")
+        if not target:
+            return None
+        parts = urllib.parse.urlsplit(target)
+        if not parts.scheme or not parts.netloc:
+            return None
+        host = (self.headers.get("Host") or "").split(":")[0].strip().lower()
+        if host and host == (parts.hostname or "").lower():
+            return None
+        if path in self.LEGACY_PASS_PATHS:
+            return None
+        raw = self.path if self.path.startswith("/") else "/" + self.path
+        return target + raw
+
     def _site_url(self) -> str:
         for key in ("WFR_PUBLIC_URL", "RENDER_EXTERNAL_URL"):
             env = os.environ.get(key, "").strip()
@@ -118,6 +142,10 @@ class Handler(BaseHTTPRequestHandler):
             state = ""
         conn = None
         try:
+            # ---- 구 도메인 인스턴스면 DB를 열기 전에 같은 경로로 301 영구 이동
+            redir = self._legacy_redirect_target(path)
+            if redir is not None:
+                return self._redirect(redir, 301)
             if path.startswith("/static/"):
                 return self._serve_static(path, head_only)
             # ---- DB 열기 (+ ?state=error 나 실제 DB 오류면 공개 시드 폴백)
@@ -359,6 +387,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
         path = urllib.parse.unquote(parsed.path)
+        redir = self._legacy_redirect_target(path)
+        if redir is not None:
+            # 308 Permanent Redirect: POST 본문·메서드를 유지한 채 새 도메인으로
+            return self._redirect(redir, 308)
         if path not in ("/sleuth", "/sleuth/"):
             return self._send(405, b"method not allowed", "text/plain; charset=utf-8", cache="no-store")
         try:

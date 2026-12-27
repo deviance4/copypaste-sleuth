@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Records the 복붙 감별소 demo video source from the live deployment (Playwright).
 
-Drives https://weekly-flip-radio.onrender.com the way a person would:
+Drives https://copypaste-sleuth.onrender.com the way a person would:
   first screen hook → sample receipt → paste a Kakao-style recommendation →
   검거 영수증 (형광펜·도장·순열 복붙 지수·표면 지문·경보 배지·브랜드) →
   되묻기 질문 3줄 복사(토스트) → 동시 언급·대안 열기 → 영수증 OG 이미지 →
   빈 결과/오류 상태 → 카테고리 원문 링크 → 모바일 390×844 화면 →
   /status (데이터 출처·키 격리·상태 링크).
 
-  python3 scripts/demo_video.py --url https://weekly-flip-radio.onrender.com --out scratch/demo
+  python3 scripts/demo_video.py --url https://copypaste-sleuth.onrender.com --out scratch/demo
 
 Requires: pip install playwright && python3 -m playwright install chromium; ffmpeg/ffprobe.
 Output: <out>/final-1080p.mp4 (1920×1080 · 25fps · H.264) + raw webm recordings + cards.
@@ -41,7 +41,7 @@ CAPTION_JS = r"""
           <span id="__cap_n" style="font-family:Menlo,Consolas,monospace;font-size:18px;color:#161513;background:#FFE27A;padding:4px 12px;border-radius:2px;letter-spacing:.04em;"></span>
           <span id="__cap_t"></span>
         </div>
-        <div style="font-family:Menlo,Consolas,monospace;font-size:17px;color:#C9BFAD;white-space:nowrap;">라이브 · weekly-flip-radio.onrender.com</div>
+        <div style="font-family:Menlo,Consolas,monospace;font-size:17px;color:#C9BFAD;white-space:nowrap;">라이브 · copypaste-sleuth.onrender.com</div>
       </div>
       <div id="__ripple" style="position:fixed;z-index:2147483641;pointer-events:none;border:3px solid #C22B2B;border-radius:50%;opacity:0;width:56px;height:56px;left:-100px;top:-100px;"></div>
       <div id="__cur" style="position:fixed;left:1700px;top:900px;z-index:2147483642;pointer-events:none;margin-left:-5px;margin-top:-3px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));">
@@ -386,7 +386,7 @@ def _encode(src: list[str], out_mp4: pathlib.Path, vf: str, dur: float | None = 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="https://weekly-flip-radio.onrender.com")
+    ap.add_argument("--url", default="https://copypaste-sleuth.onrender.com")
     ap.add_argument("--out", default=str(ROOT / "scratch" / "demo"))
     args = ap.parse_args()
     out = pathlib.Path(args.out)
@@ -410,7 +410,7 @@ def main() -> int:
              "친구가 카톡으로 보낸 그 추천, AI 복붙임?",
              "문장 1개 또는 카톡 대화방 .txt 통째 — 검거함 · 주간 재검거 .ics · 추천 유통기한 배지 · 브라우저에서만 처리(서버 전송 0B)",
              stamp=None)
-    card_png(outro, "복붙 감별소 v2 · weekly-flip-radio.onrender.com",
+    card_png(outro, "복붙 감별소 v2 · copypaste-sleuth.onrender.com",
              "숫자는 모두 GenRank.com 공개 API v2 · 측정 주 2026-12-27",
              "겹침 신호를 재는 추정 지표이며 복붙 여부를 판정하지 않습니다. 출처: GenRank.com",
              stamp=None)
