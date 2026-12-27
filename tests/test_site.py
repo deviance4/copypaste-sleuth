@@ -89,7 +89,8 @@ class SiteTests(unittest.TestCase):
         self.assertIn('action="/sleuth"', html)
         self.assertIn('name="text"', html)
         self.assertIn("검거하기", html)
-        self.assertIn("샘플 3종 눌러보기", html)
+        self.assertIn("1초 샘플 체험", html)
+        self.assertNotIn("샘플 3종 눌러보기", html)
         # 3 sample receipts are already computed in the first HTML response
         self.assertEqual(html.count('<article class="receipt"'), 3)
         self.assertIn('id="sample-1"', html)
@@ -127,12 +128,75 @@ class SiteTests(unittest.TestCase):
         self.assertIn("@media (max-width: 640px)", css)
         self.assertIn("overflow-x: hidden", css)
         self.assertIn("min-height: 44px", css)
+        self.assertIn("word-break: keep-all", css)
+        self.assertNotIn("overflow-wrap: anywhere", css)
         self.assertNotIn("linear-gradient", css)
         self.assertNotIn("radial-gradient", css)
+        # 탭 2개 가로 2분할 (모바일에서 세로 2층 박스 금지)
+        self.assertIn("flex: 1 1 0", css)
+        self.assertNotIn("flex: 1 1 100%; justify-content: center; font-size: 13.5px", css)
         js, _ = self.html("/static/app.js")
         self.assertIn("400", js)
         self.assertIn("slow-note", js)
         self.assertIn("data-copy", js)
+        # 단톡방 영수증 리모델링: 판정 도장 · 접힌 파서 로그 · '~위 순서 일치' + 화살표 체인 · 단위 라벨
+        for needle in ("chat-stamp", "최다 의심", "chat-debug", "로컬 파싱 상세", "위 순서 일치", "→",
+                       "run-evidence", "순위표 근거 보기 (GenRank 점수)", "점</li>"):
+            self.assertIn(needle, js, needle)
+        self.assertNotIn('last + "위 그대로"', js)
+        self.assertNotIn("runEvidence(q.run)", js)
+        # 초록 배지 제거 → 감열지 3색 팔레트
+        self.assertNotIn(".chat-tag-cite { color: var(--green)", css)
+        self.assertIn(".chat-tag-cite { color: var(--ink)", css)
+
+    def test_home_fold_diet_markup(self):
+        html, _ = self.html("/")
+        # 헤더 중복 태그라인 삭제 (H1과 같은 문구 반복 없음) + 검거함(0) 배지
+        head, rest = html.split('<header class="site-head">', 1)[1].split("</header>", 1)
+        self.assertNotIn('class="tagline"', head)
+        self.assertNotIn("친구가 카톡으로 보낸 그 추천", head)
+        self.assertIn('id="vault-badge"', head)
+        self.assertIn("검거함 (<span class=\"vault-badge-n\" id=\"vault-badge-count\">0</span>)", head)
+        # 탭 2개 짧은 라벨 + 전체 문구는 title/aria-label 에 보존
+        self.assertIn('<a class="mode-tab" href="/" aria-current="page">문장 1개</a>', rest)
+        self.assertIn("카톡 .txt · 로컬 0B</a>", rest)
+        self.assertIn('title="카톡 대화방 .txt 통째 검거 · 로컬 0B"', rest)
+        # 저장 0건 빈 검거함 점선 박스는 hidden, 안의 내용·기능은 보존
+        self.assertIn('<section class="vault" id="vault" hidden', rest)
+        self.assertIn('id="vault-list"', rest)
+        # 입력창 라벨은 sr-only, 하단 안내는 1줄 마이크로카피
+        self.assertIn('<label class="sr-only" for="text">추천 문장</label>', rest)
+        self.assertNotIn('class="form-label" for="text"', rest)
+        self.assertIn('id="char-count">0/600 · 서버 저장 안 함</span>', rest)
+        self.assertNotIn("브랜드·모델 이름이 들어간 추천 문장일수록 정확해요", rest)
+        # 첫 폴드에 샘플 1 영수증(형광펜 문장 + 빨간 도장)이 바로 이어짐
+        self.assertIn('id="sample-1"', rest)
+        self.assertLess(rest.index('id="sample-1"'), rest.index('id="how"'))
+
+    def test_receipt_page_topbar_stamp_summary_and_details(self):
+        text = "공유기는 아이피타임 BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아"
+        status, headers, _ = self.post("/sleuth", [("text", text)])
+        self.assertEqual(status, 303)
+        html, _ = self.html(headers["Location"])
+        # 바깥 중복 H1/page-head 제거 → 1줄 상단 바
+        self.assertNotIn('class="page-head"', html)
+        self.assertNotIn("<h1", html)
+        self.assertIn('class="topbar"', html)
+        self.assertIn("← 다시 검거", html)
+        # 최상단 메타 라인 유지
+        self.assertRegex(html, r'<p class="receipt-meta mono">NO\.[^<]* · 측정 주 2026-12-27 · 출처: GenRank\.com</p>')
+        # 도장 + 지수 1줄 요약으로 통합 (별도 지수 블록 없음)
+        self.assertIn('class="stamp-summary"', html)
+        self.assertIn("순열 복붙 지수 ", html)
+        self.assertNotIn('aria-label="순열 복붙 지수"', html)
+        self.assertNotIn('class="block-title">순열 복붙 지수', html)
+        self.assertIn('class="block-title">순위 대조 근거</h3>', html)
+        # 면책 5줄은 details 로 접힘
+        self.assertIn('<details class="fineprint">', html)
+        self.assertIn("판정 기준 및 유의사항", html)
+        self.assertIn("복붙했다/안 했다를 단정하지 않는", html)
+        self.assertIn("공식 GenRank 점수 아님", html)
+        self.assertNotIn('class="stamp-cap"', html)
 
     # ---------------------------------------------------------------- POST
     def test_post_sleuth_redirects_to_shareable_receipt(self):

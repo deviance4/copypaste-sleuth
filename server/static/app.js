@@ -116,9 +116,17 @@
   }
 
   function renderVault() {
+    var list = readVault();
+    var badgeEl = document.getElementById("vault-badge-count");
+    if (badgeEl) badgeEl.textContent = String(list.length);
+    var vaultEl = document.getElementById("vault");
+    if (vaultEl) {
+      // 저장 0건이면 빈 점선 박스를 숨기고 헤더 배지(검거함 (0))로만 표시한다. 1건 이상이면 목록 박스 노출.
+      if (list.length > 0) vaultEl.hidden = false;
+      else if (vaultEl.getAttribute("data-force-open") !== "1") vaultEl.hidden = true;
+    }
     var listEl = document.getElementById("vault-list");
     if (!listEl) return;
-    var list = readVault();
     var countEl = document.getElementById("vault-count");
     var emptyEl = document.getElementById("vault-empty");
     if (countEl) countEl.textContent = String(list.length);
@@ -174,6 +182,17 @@
 
   /* ------------------------------------------------------- document clicks */
   document.addEventListener("click", function (ev) {
+    var badgeBtn = ev.target.closest("#vault-badge");
+    if (badgeBtn) {
+      var vbox = document.getElementById("vault");
+      if (vbox && vbox.hidden) {
+        ev.preventDefault();
+        vbox.setAttribute("data-force-open", "1");
+        vbox.hidden = false;
+        if (vbox.scrollIntoView) vbox.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      return;
+    }
     var copyBtn = ev.target.closest("[data-copy]");
     if (copyBtn) {
       var src = document.getElementById(copyBtn.getAttribute("data-copy"));
@@ -201,6 +220,7 @@
       if (saveToVault(payload)) {
         saveBtn.textContent = "검거함에 보관됨";
         toast(saveBtn.getAttribute("data-toast") || "검거함에 보관했습니다");
+        if (document.getElementById("vault")) renderVault();
       } else {
         toast("이 브라우저에서는 저장소를 쓸 수 없어요 (시크릿 모드일 수 있어요)");
       }
@@ -231,8 +251,15 @@
     }
   });
 
-  /* ------------------------------------------------- 검거하기 400ms 지연 안내 */
+  /* ------------------------------------------------- 검거하기 400ms 지연 안내 + 글자 수 표시 */
   var form = document.getElementById("sleuth-form");
+  var textBox = document.getElementById("text");
+  var charCount = document.getElementById("char-count");
+  if (textBox && charCount) {
+    var updateCount = function () { charCount.textContent = textBox.value.length + "/600 · 서버 저장 안 함"; };
+    textBox.addEventListener("input", updateCount);
+    updateCount();
+  }
   if (form) {
     form.addEventListener("submit", function () {
       var note = document.getElementById("slow-note");
@@ -537,15 +564,23 @@
     });
     return out + esc(text.slice(cur));
   }
-  function runLabel(run) {
+  function runRange(run) {
     var first = run.ranks[0], last = run.ranks[run.ranks.length - 1];
-    var ranks = run.ranks.length === 1 ? (first + "위") : (first + "·" + last + "위");
-    return esc(run.cat_name) + " " + esc(ranks) + " 그대로";
+    return run.ranks.length === 1 ? (first + "위") : (first + "~" + last + "위 순서 일치");
   }
-  function runEvidence(run) {
-    return run.evidence = run.brands.map(function (b, i) {
-      return esc(b) + " " + fmt2(run.scores[i]);
-    }).join(" / ");
+  function runLabel(run) {
+    return "<strong>" + esc(run.cat_name) + " " + esc(runRange(run)) + "</strong>";
+  }
+  function runChain(run) {
+    return run.brands.map(function (b) { return '<mark class="hl">' + esc(b) + "</mark>"; }).join(" → ");
+  }
+  function runScoreList(run) {
+    return "<ol class=\"run-score-list mono\">" + run.brands.map(function (b, i) {
+      return "<li>" + esc(run.ranks[i]) + "위 " + esc(b) + " — " + fmt2(run.scores[i]) + "점</li>";
+    }).join("") + "</ol>";
+  }
+  function runEvidenceDetails(run) {
+    return '<details class="run-evidence"><summary>순위표 근거 보기 (GenRank 점수)</summary>' + runScoreList(run) + "</details>";
   }
   function simpleHash(s) {
     var h = 5381;
@@ -575,14 +610,40 @@
     var repHtml = "";
     if (res.runs.rep) {
       repHtml = '<p class="chat-quote-line">' + highlightChat(res.runs.rep.text, res.runs.rep.matches) + "</p>" +
-        '<p class="chat-evidence">' + runLabel(res.runs.rep.run) + " (" + runEvidence(res.runs.rep.run) + ") — 화자 " + esc(res.runs.rep.speaker) + "</p>";
+        '<p class="chat-evidence">' + runLabel(res.runs.rep.run) + " — " + runChain(res.runs.rep.run) + " · 화자 " + esc(res.runs.rep.speaker) + "</p>" +
+        runEvidenceDetails(res.runs.rep.run);
     } else {
       repHtml = '<p class="chat-evidence">같은 카테고리 브랜드 2곳 이상이 GenRank 순위 순서 그대로 나온 메시지가 없어요.</p>';
     }
-    var qaHtml = res.qa.length ? '<ul class="chat-list">' + res.qa.map(function (q) {
-      return "<li><strong>화자 " + esc(q.ask) + " 질문 → 화자 " + esc(q.reply) + " " + esc(q.diffLabel) + " · " + q.chars + "자</strong> · " +
-        runLabel(q.run) + " (" + runEvidence(q.run) + ")<br><span class=\"muted\">질문: " + esc(q.askText.slice(0, 60)) + "</span></li>";
+    var qaHtml = res.qa.length ? '<ul class="chat-list chat-qa-list">' + res.qa.map(function (q) {
+      return "<li><p class=\"chat-qa-head\"><strong>화자 " + esc(q.ask) + " 질문 → 화자 " + esc(q.reply) + "</strong> · " + esc(q.diffLabel) + " · " + q.chars + "자</p>" +
+        '<p class="chat-evidence">' + runLabel(q.run) + " — " + runChain(q.run) + "</p>" +
+        '<details class="run-evidence"><summary>답장 원문·순위표 근거 보기 (GenRank 점수)</summary>' +
+        '<p class="chat-quote-line">' + highlightChat(q.replyText, q.matches) + "</p>" + runScoreList(q.run) + "</details>" +
+        '<p class="chat-evidence muted">질문: ' + esc(q.askText.slice(0, 60)) + "</p></li>";
     }).join("") + "</ul>" : '<p class="chat-evidence">2분 안에 80자 이상으로 순위대로 답장한 경우가 없어요.</p>';
+
+    var suspicion = {};
+    Object.keys(res.runs.bySpeaker).forEach(function (k) { suspicion[k] = res.runs.bySpeaker[k]; });
+    res.qa.forEach(function (q) { suspicion[q.reply] = (suspicion[q.reply] || 0) + 1; });
+    var topSpeaker = null, topScore = 0;
+    Object.keys(suspicion).forEach(function (k) {
+      if (suspicion[k] > topScore) { topScore = suspicion[k]; topSpeaker = k; }
+    });
+    var stampHtml = "";
+    if (topSpeaker && topScore > 0) {
+      var stampParts = [];
+      var runsN = res.runs.bySpeaker[topSpeaker] || 0;
+      var qaN = res.qa.filter(function (q) { return q.reply === topSpeaker; }).length;
+      if (runsN) stampParts.push("순위 일치 " + runsN + "건");
+      if (qaN) stampParts.push("질문→답장 2분 내 " + qaN + "건");
+      stampHtml = '<div class="stamp-row chat-stamp-row"><div class="stamp stamp-suspect chat-stamp" role="img" aria-label="판정 도장: 최다 의심 화자 ' + esc(topSpeaker) + ' — ' + esc(stampParts.join(" · ")) + '">' +
+        '<span class="stamp-label">최다 의심: 화자 ' + esc(topSpeaker) + '</span>' +
+        '<span class="stamp-sub">' + esc(stampParts.join(" · ")) + '</span></div></div>';
+    } else {
+      stampHtml = '<div class="stamp-row chat-stamp-row"><div class="stamp stamp-none chat-stamp" role="img" aria-label="판정 도장: 의심 정황 없음">' +
+        '<span class="stamp-label">의심 정황 없음</span><span class="stamp-sub">순위 일치 0건</span></div></div>';
+    }
 
     var linkItems = "";
     res.links.cited.forEach(function (c) {
@@ -599,7 +660,7 @@
       var entLink = "https://www.genrank.com/ko-kr/e/" + encodeURIComponent(b.slug || "");
       var catLink = "/category/" + encodeURIComponent(b.cat || "");
       return "<li><strong>" + (i + 1) + ". " + esc(b.name) + "</strong> " + b.count + "회 — " +
-        '<a href="' + catLink + '">' + esc(b.cat_name || b.cat || "") + "</a> " + esc(b.rank) + "위 " + fmt2(b.score) +
+        '<a href="' + catLink + '">' + esc(b.cat_name || b.cat || "") + "</a> " + esc(b.rank) + "위 " + fmt2(b.score) + "점" +
         ' <a href="/brand/' + encodeURIComponent(b.slug || "") + '">브랜드 기록 →</a>' +
         ' <a class="ext" href="' + entLink + '" target="_blank" rel="noopener">GenRank.com 브랜드 ↗</a></li>';
     }).join("") + "</ol>" : '<p class="chat-evidence">GenRank.com 순위에 기록된 브랜드가 이 대화에서 발견되지 않았어요.</p>';
@@ -624,7 +685,9 @@
       '</header><hr class="dash">' +
       '<section class="receipt-quote"><p class="receipt-label">대화 요약 <span class="label-sub">' + srcNote + '화자는 A/B/C 익명</span></p>' +
       '<p class="quote-text">대화 ' + res.messages + '개 · 화자 ' + res.speakers + '명 · ' + fmtDate(res.dateFrom) + (res.dateTo && (res.dateFrom && res.dateFrom.join() !== res.dateTo.join()) ? "~" + fmtDate(res.dateTo) : "") + '</p>' +
-      '<p class="quote-count mono">형식 ' + esc(res.format) + ' · 시스템 줄 ' + res.skipped + '개 제외 · 매칭 변형 ' + res.present + '개 · 시각은 분 단위</p></section>' +
+      '<details class="chat-debug"><summary>로컬 파싱 상세 (서버 전송 0B)</summary>' +
+      '<p class="quote-count mono">형식 ' + esc(res.format) + ' · 시스템 줄 ' + res.skipped + '개 제외 · 매칭 변형 ' + res.present + '개 · 시각은 분 단위</p></details></section>' +
+      stampHtml +
       '<hr class="dash">' +
       '<section class="block" aria-label="순위 그대로 나열"><h3 class="chat-h2">① 순위 그대로 나열 <span class="chat-count">' + res.runs.total + '건</span></h3>' +
       '<p class="chat-metrics mono">' + (bySp || "화자 없음") + '</p>' + repHtml + '</section>' +
@@ -648,8 +711,9 @@
       '<button type="button" class="btn btn-primary" data-vault-save data-vault="' + vaultAttr + '" data-toast="검거함에 보관했습니다 — 첫 화면 내 검거함에서 다시 볼 수 있어요">이 결과 검거함에 보관</button>' +
       '<button type="button" class="btn" id="chat-again">다시 붙여넣기 (.txt 고르기)</button>' +
       '</div></div></section>' +
-      '<footer class="receipt-foot"><p class="mono">복붙 감별소 · 로컬 처리 · 서버 전송 0B · 출처: GenRank.com · 측정 주 ' + esc(week) + '</p>' +
-      '<p>겹침 신호 소견이며 AI 복붙 여부를 판정하지 않습니다. 화자 이름은 표시하지 않습니다.</p></footer>' +
+      '<details class="fineprint"><summary>\u24d8 판정 기준 및 유의사항</summary>' +
+      '<p>겹침 신호 소견이며 AI 복붙 여부를 판정하지 않습니다. 화자 이름은 표시하지 않습니다.</p></details>' +
+      '<footer class="receipt-foot"><p class="mono">복붙 감별소 · 로컬 처리 · 서버 전송 0B · 출처: GenRank.com · 측정 주 ' + esc(week) + '</p></footer>' +
       '</article>';
   }
 

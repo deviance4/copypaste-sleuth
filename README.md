@@ -50,7 +50,7 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 
 ## v2 새 기능 4줄
 
-1. **내 검거함 (무로그인 localStorage)** — 영수증의 `[검거함에 보관]` → 첫 화면 "내 검거함 — 저장 N건 · 다음 측정 주 2027-01-03(일) · D-n"에서 저장 시점 vs 현재 순위 비교(추천 유통기한 지남 ▲▼) · 다시 열기 · 지우기.
+1. **내 검거함 (무로그인 localStorage)** — 영수증의 `[검거함에 보관]` → 헤더 우측 `검거함 (N)` 배지(저장 0건이면 빈 점선 박스 숨김, 1건 이상이면 첫 화면 "내 검거함 — 저장 N건 · 다음 측정 주 2027-01-03(일) · D-n" 목록 박스 노출)에서 저장 시점 vs 현재 순위 비교(추천 유통기한 지남 ▲▼) · 다시 열기 · 지우기.
 2. **매주 일요일 재검거 알림 `.ics`** — `GET /watch/{id}.ics` (RFC 5545 · `RRULE:FREQ=WEEKLY;BYDAY=SU` · 일 09:00 KST · `VALARM`), 추천 유통기한 배지(`previous_rank`·4주 `trend`·`flips`) · 후속 답장 대조 메모(동시언급 1위, 관찰 기록만 — 단정하지 않음).
 3. **카톡 단톡방 `.txt` 통째 로컬 검거 `/chat`** — 브라우저 `FileReader`로만 파싱(**서버 전송 0B**), PC·Android·iPhone 3형식(+CSV), 화자 A/B/C 익명으로 ① 순위 그대로 나열 ② 질문→답장 2분 내 장문(≥80자) ③ 링크 교차(인용 도메인 vs `utm_`·`coupa.ng`·`link.coupang.com`·`?ref=` 패턴) ④ 최다 언급 브랜드 TOP3. 1클릭 `sample-room.txt` 체험.
 4. **실제 AI 답변 원문 · 인용 출처** — S4 `question_results`(표면 1개·1문장 발췌·인용 도메인·질문 원문 링크). 코드·수집기·테스트 준비 완료, 수집은 `collector/collect.py --with-s4`(일요일 자동 갱신 또는 수동).
@@ -69,9 +69,9 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 
 | 주소 | 내용 | head / OG |
 |---|---|---|
-| `/` | 훅 → 2탭(문장 1개 / 카톡 대화방 .txt) → 입력창 → 샘플 3종 + 단톡방 `.txt` 체험 → **내 검거함** → 샘플 영수증 3장 | `/og/home.png` |
+| `/` | 훅 → 2탭 가로 2분할(문장 1개 / 카톡 .txt · 로컬 0B) → 입력창(1줄 카운터 `0/600 · 서버 저장 안 함`) → 1초 샘플 체험(샘플 3종 + 샘플 단톡방 `.txt`) → **내 검거함**(저장 1건 이상일 때만 노출 · 헤더 `검거함 (N)` 배지) → 샘플 영수증 3장(첫 폴드에 형광펜 문장 + 빨간 도장 미리보기) | `/og/home.png` |
 | `POST /sleuth` | 문장(≤600자) → 303 `/r/{zlib+base64url 무상태 ID}` (서버에 원문 저장 안 함) | — |
-| `/r/{id}` · `/sample/{1·2·3}` | 검거 영수증: 형광펜 → 도장 → 순열 복붙 지수 → 표면 지문 1줄 → 경보 배지 → 적출 브랜드(추천 유통기한) → (S4 원문) → 바로 할 일(질문 3줄 · 공유 · 대안 · 보관·`.ics` · 후속 답장 메모) | `/og/receipt-{id}.png` · `/og/sample-{n}.png` |
+| `/r/{id}` · `/sample/{1·2·3}` | 1줄 상단 바(다시 검거 · 영수증 이미지) → 검거 영수증: `NO. · 측정 주 · 출처: GenRank.com` 메타 → 형광펜 → 도장(지수 1줄 요약 통합) → 순위 대조 근거 → 표면 지문 1줄 → 경보 배지 → 적출 브랜드(추천 유통기한) → (S4 원문) → 바로 할 일(질문 3줄 · 공유 · 대안 · 보관·`.ics` · 후속 답장 메모) → 접힌 `ⓘ 판정 기준 및 유의사항` | `/og/receipt-{id}.png` · `/og/sample-{n}.png` |
 | `/chat` | 카톡 단톡방 `.txt` 로컬 검거 — `<input type=file accept=".txt,text/plain,text/csv">`, 샘플 버튼, 결과 영수증(브라우저 렌더) | `/og/chat.png` |
 | `/watch/{id}.ics` | 매주 일요일 09:00 KST 반복 일정 + `VALARM` (`text/calendar; charset=utf-8`) | — |
 | `/category/{key}` · `/brand/{slug}` · `/question/{slug}` · `/status` | 카테고리 순위 · 브랜드 기록 · 질문 4주 언급률 · 데이터 출처·상태(주간 갱신·다음 갱신 D-n) | `/og/…png` |
@@ -85,13 +85,14 @@ python3 collector/collect.py --print-plan      # 주간 갱신이 부를 GenRank
 - **경보 배지**: 독주(≥55%) · 초박빙(<1%) · 문어발(2개 분야 이상 TOP3) · 질문 하나 독식(4주 언급률 ≥90%) — 실제 수치가 있을 때만.
 - **추천 유통기한 배지**: 추적 10개 TOP10의 `previous_rank`·`flips`·overview 4주 `trend`가 있는 브랜드에만. 예: ipTIME BE3600plus `이번 주 1위 교체 — TP-Link Deco BE63 → ipTIME BE3600plus` · `최근 4주 8→5→3→1`, 테라로사 `추천 유통기한 — 지난 측정 주(2026-12-20) 4위 → 이번 주 3위 ▲1`.
 - **후속 답장 대조 메모**: overview `co_mentions` 1위(예: ipTIME AX3000PLUS, 함께 언급 11회)를 관찰 기록용으로만 표시하고 `[후속 답장 등장 / 다른 브랜드 언급 / 확인 전]`을 localStorage에 기록. **단독으로 AI 복붙을 단정하는 근거는 아닙니다.**
-- **단톡방 지표**(`server/chatroom.py` 레퍼런스 = `server/static/app.js` 동일 규칙): ① 한 메시지에 같은 카테고리 브랜드 2곳 이상이 1→2→3 순위 그대로 ② 직전 다른 화자 질문에 2분 내 ≥80자 답장 + 같은 규칙 충족(분 단위만: 같은 분/1분 뒤/2분 뒤) ③ URL 도메인 vs 추적 패턴 ④ 언급 횟수 TOP3.
+- **단톡방 지표**(`server/chatroom.py` 레퍼런스 = `server/static/app.js` 동일 규칙): ① 한 메시지에 같은 카테고리 브랜드 2곳 이상이 1→2→3 순위 그대로 ② 직전 다른 화자 질문에 2분 내 ≥80자 답장 + 같은 규칙 충족(분 단위만: 같은 분/1분 뒤/2분 뒤) ③ URL 도메인 vs 추적 패턴 ④ 언급 횟수 TOP3. 단톡방 영수증은 최상단 빨간 판정 도장(`최다 의심: 화자 B`), 접힌 파서 상세(`로컬 파싱 상세`), `1~4위 순서 일치 — 스타벅스 → 모모스커피 → …` 화살표 체인, 접힌 `순위표 근거 보기 (GenRank 점수)`, 감열지 3색(먹색·빨강·형광펜) 팔레트로 표시합니다.
 
 ## 상세 — 감점 수리 근거(유지)
 
 - 페이지별 동적 `<title>`·`description`·`og:image`(1200×630 PNG)·`canonical`·`robots index,follow` — `/chat`에도 적용, `sitemap.xml` 등록 (검색 노출 10 유지).
 - 원문 링크·출처 인라인: 카테고리 `/ko-kr/c/{key}` · 에디션 `/ko-kr/w/{code}/c/{key}` · 브랜드 `/ko-kr/e/{slug}` · 질문 `/ko-kr/q/{slug}` + `출처: GenRank.com · 측정 주 2026-12-27` (새 블록에도 동일).
 - 빈/지연/오류 3상태: `?state=empty|slow|error` — 실제 0.45초 지연 · SQLite 실패 시 공개 시드 인메모리 폴백 · `app.js` 제출 400ms 지연 안내.
+- **UI 다이어트(2026-12-27, Gemini Neon 높음 진단 반영)**: 헤더 중복 태그라인 삭제, 모바일 헤더 2줄(125→78px, -37.6%), 탭 2개 가로 2분할, 저장 0건 검거함 숨김(헤더 `검거함 (N)` 배지), `word-break: keep-all` 전역, 면책 5줄 `<details>`, 단문·단톡방 영수증 정리 — 모바일 첫 폴드(390×844) 안에 형광펜 문장 + 빨간 도장까지 노출.
 - 문구 정직성: `겹침 신호이며 복붙 여부를 판정하지 않습니다` 유지. 금지 문구와 표(`<table>`)·그라데이션 0건은 `tests/test_v2.py:FORBIDDEN_V2`가 홈·영수증·`/chat`·`/status`·샘플 페이지 모두에서 검사합니다.
 
 ## 상세 — 저장소 구조 · 테스트 · 한계
@@ -111,7 +112,7 @@ scripts/             build_public_seed.py · build_brand_dict.py · screenshots.
 seed/flips.seed.json 공개 응답만(0.5MB) · tests/ test_sleuth · test_site · test_collector · test_v2
 ```
 
-- **테스트**: `python3 -m unittest discover -s tests` — 총 58개 통과. `test_v2.py`: README 상단 80줄 규칙 · `collect.py` 전체/`--only-questions`(mock API) · 다음 갱신 D-n 동적 계산 · `.ics` RFC 5545·VALARM·줄바꿈 75옥텟 · 검거함·배지·메모 렌더와 금지어 0건 · `movement`·`co_mention_memo` 실데이터 · `brand_dict.json` 수(1,468 브랜드·1,797 변형·561 카테고리·누출 0) · `sample-room.txt` 레퍼런스 파서 기대 사건(순위 나열·1분 뒤 113자 답장·인용/추적 링크·TOP3) · 3형식+CSV·멀티라인·시스템 줄 파서 · `/chat` meta/og/sitemap/2탭 · S4 결정론적 발췌·데이터 있을 때만 블록 렌더.
+- **테스트**: `python3 -m unittest discover -s tests` — 총 61개 통과(UI 다이어트 DOM·문구 테스트 2개 추가). `test_v2.py`: README 상단 80줄 규칙 · `collect.py` 전체/`--only-questions`(mock API) · 다음 갱신 D-n 동적 계산 · `.ics` RFC 5545·VALARM·줄바꿈 75옥텟 · 검거함·배지·메모 렌더와 금지어 0건 · `movement`·`co_mention_memo` 실데이터 · `brand_dict.json` 수(1,468 브랜드·1,797 변형·561 카테고리·누출 0) · `sample-room.txt` 레퍼런스 파서 기대 사건(순위 나열·1분 뒤 113자 답장·인용/추적 링크·TOP3) · 3형식+CSV·멀티라인·시스템 줄 파서 · `/chat` meta/og/sitemap/2탭 · S4 결정론적 발췌·데이터 있을 때만 블록 렌더.
 - **알려진 한계**: (1) S4 `question_results`는 아직 시드에 없어 라이브에서 해당 블록이 생략됨 — `collector/collect.py --with-s4`를 일요일 자동 갱신이나 수동으로 돌리면 채워집니다. (2) 표면 지문·후속 답장 메모는 overview가 있는 6개 브랜드에서만. (3) 추천 유통기한 배지는 추적 10개 카테고리 TOP10·overview 4주 추이에만. (4) 단톡방 파서는 한국어 로케일 PC·Mac·Android·iPhone(+CSV) 형식 지원, 영문 로케일 파일은 줄 단위 폴백. (5) `/watch/{id}.ics` 알림은 기기 캘린더 기능이며 브라우저 Notification API는 쓰지 않음. (6) 무료 Render 인스턴스는 15분 유휴 후 슬립(첫 접속 콜드 스타트). (7) 순위·점수는 AI 답변에서 이름이 오른 정도이며 제품 품질·판매 순위가 아님.
 - **쓴 도구**: 설계·교차검증 Muse(`muse.ai`) · Google Gemini(Neon) · Pickle / 구현·검증 Pickle. 데이터는 GenRank.com 공개 API v2 응답만 사용, 외부 JS·CSS·CDN 없음. 폰트 Noto Sans KR·Noto Serif KR(SIL Open Font License, `scripts/fetch_fonts.py`).
 

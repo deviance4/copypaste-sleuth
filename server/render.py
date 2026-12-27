@@ -122,7 +122,7 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
     base = (site_url or "").rstrip("/")
     og_image = f"{base}{og_path}"
     canonical = f"{base}{path}"
-    nav = [("/", "검거소", "home"), ("/chat", "단톡방 .txt", "chat"), ("/sample/1", "샘플 영수증", "sample"),
+    nav = [("/", "검거소", "home"), ("/chat", "단톡방 검거", "chat"), ("/sample/1", "샘플 영수증", "sample"),
            ("/status", "데이터 출처", "status")]
     nav_html = "".join(
         f'<a href="{href}"{" aria-current=\"page\"" if key == active else ""}>{label}</a>'
@@ -130,6 +130,7 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
     )
     nri = next_refresh_info(week)
     head = render_head(title, description, og_image, canonical, og_type=og_type, extra=extra_head)
+    vault_href = "#vault" if active == "home" else "/#vault"
     return f"""<!doctype html>
 <html lang="ko">
 <head>
@@ -140,8 +141,8 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
 <header class="site-head">
   <div class="site-head-inner">
     <a class="logo" href="/">복붙 감별소<span class="logo-dot" aria-hidden="true">.</span></a>
-    <p class="tagline">{esc(HOOK)}</p>
     <nav class="nav" aria-label="주요 메뉴">{nav_html}</nav>
+    <a class="vault-badge" id="vault-badge" href="{vault_href}" aria-label="내 검거함">검거함 (<span class="vault-badge-n" id="vault-badge-count">0</span>)</a>
   </div>
 </header>
 <main id="main">
@@ -256,7 +257,7 @@ def _evidence_lines(res: dict, week: str) -> str:
 
 def _badges_html(res: dict, week: str) -> str:
     if not res["alerts"]:
-        return '<p class="muted">이 문장에서 걸린 경보 배지는 없어요 — 독주·초박빙·문어발·질문 하나 독식 중 해당하는 실제 수치가 없습니다.</p>'
+        return '<p class="muted">해당 경보 배지 없음 — 실제 수치가 기준을 넘은 배지가 없어요.</p>'
     items = []
     for b in res["alerts"]:
         if b["kind"] in ("photo", "dominant") and b.get("cat_key"):
@@ -417,6 +418,21 @@ def _actions_html(res: dict, *, week: str, receipt_url: str, receipt_id: str, ui
   </section>"""
 
 
+def _fineprint_html(week: str) -> str:
+    """방어적 면책·판정 기준 5줄은 <details>로 접어 둔다(기능 삭제 0, 첫 화면은 도장·질문만)."""
+    return f"""
+  <details class="fineprint">
+    <summary>\u24d8 판정 기준 및 유의사항</summary>
+    <ul class="fineprint-list">
+      <li>복붙했다/안 했다를 단정하지 않는 <strong>겹침 신호</strong>예요. 도장 칸: 85 이상 의심 · 50 이상 일부 겹침 · 그 아래 자연 추천.</li>
+      <li>순열 복붙 지수는 붙여넣은 문장의 브랜드가 GenRank.com AI 추천 순위와 <strong>같은 순서로</strong> 얼마나 겹치는지 계산한 추정 지표예요(공식 GenRank 점수 아님).</li>
+      <li>표면 지문은 6개 AI를 나란히 비교하는 표가 아니라, 이 브랜드가 가장 자주 언급된 AI 답변 표면 <strong>하나만</strong> 적은 거예요.</li>
+      <li>경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다.</li>
+      <li>GenRank.com 순위는 AI 답변에서 이름이 오른 정도를 잰 것으로 제품 품질·판매 순위가 아닙니다. 출처: GenRank.com · 측정 주 {esc(week)}.</li>
+    </ul>
+  </details>"""
+
+
 def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample: bool = False,
                  sample: dict | None = None, show_open_link: bool = True) -> str:
     """검거 영수증 한 장. res 는 sleuth.analyze() 결과."""
@@ -450,6 +466,11 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     if is_sample and sample:
         sample_note = (f'<p class="sample-note">샘플 {sample["n"]} · {esc(sample["label"])} — '
                        f'<a href="/sample/{sample["n"]}">이 샘플만 따로 열기 →</a></p>')
+    best_cat = res["categories"][0] if res["categories"] else None
+    echo_summary = f'<span class="mono">순열 복붙 지수 {res["echo"]}/100</span>'
+    if best_cat:
+        echo_summary += (f' · {esc(best_cat["name"])} TOP{len(best_cat["ranked"])} 같은 순서 '
+                         f'<strong class="mono">{best_cat["lis"]}/{best_cat["n"]}</strong>')
     return f"""
 <article class="receipt" id="{esc(uid)}" aria-label="검거 영수증 — {esc(stamp['label'])} {stamp['score']}%">
   <div class="receipt-tear" aria-hidden="true"></div>
@@ -469,12 +490,11 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
       <span class="stamp-label">{esc(stamp['label'])}</span>
       <span class="stamp-score">{stamp['score']}<small>%</small></span>
     </div>
-    <p class="stamp-cap">복붙했다/안 했다를 단정하지 않는 <strong>겹침 신호</strong>예요.<br>도장 칸: 85 이상 의심 · 50 이상 일부 겹침 · 그 아래 자연 추천</p>
+    <p class="stamp-summary">{echo_summary}</p>
   </div>
   <hr class="dash">
-  <section class="block" aria-label="순열 복붙 지수">
-    <h3 class="block-title">순열 복붙 지수 <span class="num">{res["echo"]}<small> / 100</small></span></h3>
-    <p class="block-note">붙여넣은 문장의 브랜드가 GenRank.com AI 추천 순위와 <strong>같은 순서로</strong> 얼마나 겹치는지 계산한 추정 지표예요(공식 GenRank 점수 아님).</p>
+  <section class="block" aria-label="순위 대조 근거">
+    <h3 class="block-title">순위 대조 근거</h3>
     {_evidence_lines(res, week)}
   </section>
   <hr class="dash">
@@ -482,7 +502,6 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     <h3 class="block-title">표면 지문 1줄</h3>
     <p class="fingerprint">{esc(fp["line"])}</p>
     {fp_q}
-    <p class="block-note">6개 AI를 나란히 비교하는 표가 아니라, 이 브랜드가 가장 자주 언급된 AI 답변 표면 <strong>하나만</strong> 적은 거예요.</p>
   </section>
   <hr class="dash">
   <section class="block" aria-label="경보 배지">
@@ -497,6 +516,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
   {_ai_excerpt_html(res, week)}
   <hr class="dash">
   {_actions_html(res, week=week, receipt_url=receipt_url, receipt_id=rid, uid=uid, show_open=show_open_link)}
+  {_fineprint_html(week)}
   <footer class="receipt-foot">
     {barcode_svg(rid or res["text"])}
     <p class="mono">복붙 감별소 · 출처: GenRank.com · 측정 주 {esc(week)}</p>
@@ -521,11 +541,11 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
     nri = next_refresh_info(week)
     mode_tabs = f"""
 <nav class="mode-tabs" aria-label="검거 방식 선택">
-  <a class="mode-tab" href="/" aria-current="page">문장 1개 붙여넣기</a>
-  <a class="mode-tab" href="/chat">카톡 대화방 .txt 통째 검거 · 로컬 0B</a>
+  <a class="mode-tab" href="/" aria-current="page">문장 1개</a>
+  <a class="mode-tab" href="/chat" title="카톡 대화방 .txt 통째 검거 · 로컬 0B" aria-label="카톡 대화방 .txt 통째 검거 · 로컬 0B">카톡 .txt · 로컬 0B</a>
 </nav>"""
     vault_html = f"""
-<section class="vault" id="vault" aria-label="내 검거함" data-week="{esc(week)}" data-next-week="{esc(nri['next_week'])}" data-next-week-ko="{esc(nri['next_week_ko'])}">
+<section class="vault" id="vault" hidden aria-label="내 검거함" data-week="{esc(week)}" data-next-week="{esc(nri['next_week'])}" data-next-week-ko="{esc(nri['next_week_ko'])}">
   <div class="vault-head">
     <h2 class="vault-title">내 검거함</h2>
     <p class="vault-meta mono" id="vault-meta">저장 <span id="vault-count">0</span>건 · 다음 측정 주 {esc(nri['next_week_at'])} · {esc(nri['dday'])}</p>
@@ -538,24 +558,24 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
 <section class="hook">
   <p class="hook-kicker mono">AI 추천 복붙 감별 · 문장 포렌식 영수증</p>
   <h1 class="hook-title">친구가 카톡으로 보낸 그 추천, <span class="mark">AI 복붙임?</span></h1>
-  <p class="hook-sub">카톡·블로그·제안서에서 받은 <strong>추천 문장</strong>을 붙여넣으면, GenRank.com AI 추천 순위와 대조해 <strong>형광펜 · 검거 도장 · 순열 복붙 지수 · 되묻기 질문 3줄</strong>을 영수증 한 장으로 찍어드립니다. 카톡 대화방 <strong>.txt 통째</strong>도 브라우저에서만 검거합니다.</p>
+  <p class="hook-sub">추천 문장이나 카톡 대화를 넣으면 GenRank.com AI 추천 순위와 대조해 감열지 <strong>검거 영수증</strong>을 찍어드립니다.</p>
 </section>
 
 {mode_tabs}
 
 <form class="sleuth-form" method="post" action="/sleuth" id="sleuth-form" aria-label="추천 문장 검거">
-  <label class="form-label" for="text">추천 문장을 붙여넣고 <strong>검거하기</strong></label>
-  <textarea id="text" name="text" rows="3" maxlength="600" required
+  <label class="sr-only" for="text">추천 문장</label>
+  <textarea id="text" name="text" rows="2" maxlength="600" required
     placeholder="예) 공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아."></textarea>
   <div class="form-row">
     <button type="submit" class="btn btn-primary btn-big" id="sleuth-submit">검거하기</button>
-    <span class="form-hint">브랜드·모델 이름이 들어간 추천 문장일수록 정확해요 · 최대 600자 · 붙여넣은 문장은 서버에 저장하지 않아요</span>
+    <span class="form-hint mono" id="char-count">0/600 · 서버 저장 안 함</span>
   </div>
   <p class="slow-note" id="slow-note" hidden>응답이 400ms를 넘어 저장본(측정 주 {esc(week)} 공개 시드)을 먼저 보여드립니다…</p>
 </form>
 
-<nav class="sample-tabs" aria-label="샘플 3종 눌러보기">
-  <span class="sample-tabs-label">샘플 3종 눌러보기</span>
+<nav class="sample-tabs" aria-label="1초 샘플 체험">
+  <span class="sample-tabs-label">1초 샘플 체험</span>
   {tabs}
   <a class="sample-tab sample-chat" href="/chat#sample">샘플 단톡방 .txt 1초 체험</a>
 </nav>
@@ -593,8 +613,8 @@ def chat_page_body(week: str, site_url: str = "") -> str:
     <p class="lead">카톡 대화방 <strong>내보내기(.txt)</strong> 파일을 고르면 <strong>브라우저 안에서만</strong> 읽어, 화자별 <strong>순위 그대로 나열</strong> · <strong>질문→답장 2분 내 장문</strong> · <strong>링크 패턴</strong> · <strong>최다 언급 브랜드</strong>를 감열지 영수증으로 찍어드립니다. 파일 내용은 서버로 보내지 않습니다(전송 0B).</p>
   </header>
   <nav class="mode-tabs" aria-label="검거 방식 선택">
-    <a class="mode-tab" href="/">문장 1개 붙여넣기</a>
-    <a class="mode-tab" href="/chat" aria-current="page">카톡 대화방 .txt 통째 검거 · 로컬 0B</a>
+    <a class="mode-tab" href="/">문장 1개</a>
+    <a class="mode-tab" href="/chat" aria-current="page" title="카톡 대화방 .txt 통째 검거 · 로컬 0B" aria-label="카톡 대화방 .txt 통째 검거 · 로컬 0B">카톡 .txt · 로컬 0B</a>
   </nav>
   <section class="sleuth-form chat-form" id="sample" aria-label="카톡 대화방 .txt 고르기">
     <label class="form-label" for="chat-file"><strong>카톡 대화방 .txt</strong> 파일 고르기</label>
@@ -610,7 +630,7 @@ def chat_page_body(week: str, site_url: str = "") -> str:
   <section class="how" aria-labelledby="chat-how">
     <h2 id="chat-how">단톡방 검거 영수증에 찍히는 것</h2>
     <ol class="how-list">
-      <li><strong>① 순위 그대로 나열 (화자별)</strong> — 한 메시지에 같은 카테고리 브랜드 2곳 이상이 GenRank.com AI 추천 순위 순서 그대로 나온 건수. 가장 대표적인 1건의 원문과 “공유기 1·2위 그대로 (44.96 / 44.84)” 근거를 형광펜으로 표시합니다.</li>
+      <li><strong>① 순위 그대로 나열 (화자별)</strong> — 한 메시지에 같은 카테고리 브랜드 2곳 이상이 GenRank.com AI 추천 순위 순서 그대로 나온 건수. 가장 대표적인 1건의 원문과 “공유기 1~2위 순서 일치 (44.96점 / 44.84점)” 근거를 형광펜으로 표시합니다.</li>
       <li><strong>② 질문 → 답장 2분 이내 장문</strong> — 다른 화자의 질문(물음표 또는 추천·골라·뭐가·어때·좋은)에 2분 안에 80자 이상 · 같은 카테고리 2곳 이상을 순서대로 답한 경우. 시각은 분 단위로만 적습니다(같은 분 / 1분 뒤 / 2분 뒤).</li>
       <li><strong>③ 링크 교차</strong> — AI 답변이 인용한 도메인(GenRank.com 측정)과 제휴·추적 패턴(utm_ · coupa.ng · link.coupang.com · ?ref=)이 붙은 링크를 나눠 셉니다. 패턴이 붙은 링크이며, 단정하지 않습니다.</li>
       <li><strong>④ 이 방에서 가장 많이 언급된 브랜드 TOP3</strong> — 언급 횟수와 GenRank.com 카테고리 순위·점수, 원문 링크.</li>
@@ -651,20 +671,17 @@ def receipt_page_body(res: dict, week: str, state: str = "", site_url: str = "")
     else:
         rec = receipt_html(res, week=week, receipt_url=url, uid="r", show_open_link=False)
     empty_hit = res["matched_count"] == 0 or state == "empty"
-    if empty_hit:
-        heading = "매칭 0건"
-        back = '<p class="lead">붙여넣은 문장에서 GenRank.com AI 추천 순위에 기록된 브랜드를 찾지 못했어요. 샘플로 먼저 열어보세요.</p>'
-    else:
-        heading = f'{res["stamp"]["label"]} {res["stamp"]["score"]}%'
-        back = ('<p class="lead">붙여넣은 문장으로 만든 검거 영수증입니다. '
-                '질문 3줄을 복사하거나 링크·이미지로 공유해 보세요.</p>')
+    bar_mid = ('<span class="topbar-title">검거 영수증 · 매칭 0건</span>' if empty_hit
+               else '<span class="topbar-title">검거 영수증</span>')
+    img_link = ('' if empty_hit else
+                f'<a class="topbar-link" href="/og/receipt-{esc(rid)}.png" target="_blank" rel="noopener">영수증 이미지</a>')
     return f"""
 <article class="receipt-page">
-  <header class="page-head">
-    <p class="kicker"><span class="week-badge">검거 영수증</span> · 측정 주 {esc(week)} · 출처: GenRank.com</p>
-    <h1>{esc(heading)}</h1>
-    {back}
-  </header>
+  <nav class="topbar" aria-label="영수증 상단 바">
+    <a class="topbar-back" href="/">← 다시 검거</a>
+    {bar_mid}
+    {img_link}
+  </nav>
   {rec}
   <nav class="pager" aria-label="이어 하기">
     <a href="/">← 다른 문장 검거하기</a><a href="/sample/1">샘플 1</a><a href="/sample/2">샘플 2</a><a href="/sample/3">샘플 3</a>
