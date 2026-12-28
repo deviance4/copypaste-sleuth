@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -24,6 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+# The mock collector tests only talk to a local mock server; CI runners have no real key.
+os.environ.setdefault("GENRANK_API_KEY", "test-local-mock-only")
 
 from collector import collect  # noqa: E402
 from common import db as dbm  # noqa: E402
