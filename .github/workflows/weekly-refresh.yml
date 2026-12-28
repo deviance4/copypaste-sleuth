@@ -1,0 +1,6 @@
+          git commit -m "주간 자동 갱신: GenRank 측정 주 ${WEEK} (weekly-refresh.yml)"
+          git push origin main
+
+
+
+
