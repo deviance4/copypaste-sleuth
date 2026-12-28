@@ -131,11 +131,11 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
     canonical = f"{base}{path}"
     nav = [("/", "검거소", "home"), ("/chat", "단톡방 검거", "chat"), ("/sample/1", "샘플 영수증", "sample"),
            ("/status", "데이터 출처", "status")]
-    _ = nav
-    nav_html = "".join(
-        f'<a href="{href}"{" aria-current=\"page\"" if key == active else ""}>{label}</a>'
-        for href, label, key in nav
-    )
+    def _nav_link(href: str, label: str, key: str) -> str:
+        cur = ' aria-current="page"' if key == active else ""
+        return f'<a href="{href}"{cur}>{label}</a>'
+
+    nav_html = "".join(_nav_link(href, label, key) for href, label, key in nav)
     nri = next_refresh_info(week)
     head = render_head(title, description, og_image, canonical, og_type=og_type, extra=extra_head)
     vault_href = "#vault" if active == "home" else "/#vault"
