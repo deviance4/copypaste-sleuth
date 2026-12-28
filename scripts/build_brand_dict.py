@@ -9,7 +9,7 @@ matches brands locally against this file. It is built from the public seed:
   week             측정 주 (YYYY-MM-DD)
   variants         sleuth._gen_variants() 표기 변형 → 브랜드 이름 (1,468 브랜드 · 1,797 변형)
   brands           브랜드 이름 → {name·slug·cat·cat_name·rank·score·prev·flip·trend}
-  cats             카테고리 key → {name, leaders[], scores[]} (561개 TOP3 + 추적 10개 TOP10)
+  cats             카테고리 key → {name, leaders[], scores[]} (635개 TOP3 + 추적 10개 TOP10)
   citation_domains AI 답변 인용 도메인 (overview sources + category_citations)
 
 The payload is scanned with build_public_seed.scan_leaks() before it is written.

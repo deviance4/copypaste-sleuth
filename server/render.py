@@ -207,7 +207,7 @@ def empty_match_block(uid: str = "empty") -> str:
 <section class="empty-match" id="{esc(uid)}" aria-label="매칭 0건 빈 결과">
   <p class="empty-stamp">매칭 0건</p>
   <h2>매칭된 브랜드가 없어요</h2>
-  <p class="empty-desc">붙여넣은 문장에서 GenRank.com AI 추천 순위(카테고리 561개 TOP3 · 추적 10곳 TOP10)에 기록된 <strong>브랜드 이름이나 모델명</strong>을 찾지 못했어요. 브랜드 이름이 들어간 추천 문장으로 다시 시도해 보세요.</p>
+  <p class="empty-desc">붙여넣은 문장에서 GenRank.com AI 추천 순위(카테고리 635개 TOP3 · 추적 10곳 TOP10)에 기록된 <strong>브랜드 이름이나 모델명</strong>을 찾지 못했어요. 브랜드 이름이 들어간 추천 문장으로 다시 시도해 보세요.</p>
   <div class="empty-actions">
     <span class="empty-actions-label">샘플로 보기</span>
     <a class="btn" href="/sample/1">1. 지인 카톡</a>
@@ -1201,7 +1201,7 @@ def status_body(index, conn, week: str, state: str = "") -> str:
     <h2 class="block-title">실제로 쓴 GenRank.com API v2 경로</h2>
     <ul class="plain-list mono">
       <li>GET /api/v2/runs?language=ko&amp;weeks=4 — 주간 측정 실행 상태</li>
-      <li>GET /api/v2/categories?language=ko&amp;limit=1000 — 카테고리 622개 목록·상위 3</li>
+      <li>GET /api/v2/categories?language=ko&amp;limit=1000 — 카테고리 {n_cats}개 목록·상위 3 ({n_ranked}개 TOP3)</li>
       <li>GET /api/v2/categories/{'{key}'}/rankings?language=ko&amp;limit=10 — 카테고리 순위·previous_rank</li>
       <li>GET /api/v2/entities/{'{id}'}/overview?language=ko — 질문별 4주 언급률·6개 AI 표면·함께 언급·4주 추이</li>
       <li>GET /api/v2/categories/{'{key}'}/questions?language=ko&amp;limit=20 — S4 대표 질문 후보</li>

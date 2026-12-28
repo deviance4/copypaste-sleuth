@@ -3,7 +3,7 @@
 > **문장 1건의 원산지 포렌식(Provenance Forensics) 영수증 — 문장 1개 또는 카톡 대화방 `.txt` 통째.**
 > 받은 추천 문장을 붙여넣으면 GenRank.com 공개 API v2의 **100질문·600답변 실측 기준선**과 3단 표면 지문으로 ① 원산지 등급(확정/유력/참고/미검출) ② **실측 평균 대비 겹침 배수** ③ AI 맹점 1줄 ④ 출처 성격 태그를 감열지 영수증 한 장으로 찍습니다. GenRank.com 공모전 2027 개발 트랙 참가번호 `0847` · 측정 주 **2026-12-27**.
 >
-> **주간 자동 갱신 ● 활성**: `.github/workflows/weekly-refresh.yml` (일 02:00 KST) · 최근 실행 [Actions #5](https://github.com/deviance4/copypaste-sleuth/actions/runs/52200773094) `workflow_dispatch` 테스트 71 통과 · 수집 단계는 저장소 Secret `GENRANK_API_KEY` 미등록으로 차단(그 전까지 Pickle 주간 스케줄 작업이 매주 수행) · **다음 2027-01-03(일) 02:00 KST (D-6)**
+> **주간 자동 갱신 ● 활성**: `.github/workflows/weekly-refresh.yml` (일 02:00 KST) · 저장소 Secret `GENRANK_API_KEY` 등록 완료 · 최근 실행 [Actions #6](https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314) `workflow_dispatch`(`force=true`) **전 단계 성공**(테스트 71 통과 · 수집 36회 호출 · 커밋 `3317814` 푸시) · **다음 2027-01-03(일) 02:00 KST (D-6)**
 
 - 라이브: <https://copypaste-sleuth.onrender.com> (`/` · `/baseline` · `/chat` · `/status`) · GitHub: <https://github.com/deviance4/copypaste-sleuth> · Render `main` 자동 배포 · 구 주소 <https://weekly-flip-radio.onrender.com> 는 같은 경로로 **301** 리다이렉트
 - 시연 영상 (YouTube 공개 · 1:12 · 1920×1080 · 7.7MB): <https://youtu.be/3toouM490FM> — 라이브 배포본을 Playwright로 조작해 녹화(`scripts/demo_video.py`)
@@ -38,7 +38,7 @@ python3 collector/collect.py --print-plan --v3 --only-questions   # v3 100질문
 | 엔드포인트 | 쓰임 | 시드 양 |
 |---|---|---|
 | `GET /api/v2/runs?language=ko&weeks=2` | 주간 측정 완료 주 확인(갱신 게이트) | 4주 |
-| `GET /api/v2/categories?language=ko&limit=1000` | 카테고리 622개 + 상위 3(`leaders_json`) | 561개 TOP3 |
+| `GET /api/v2/categories?language=ko&limit=1000` | 카테고리 657개 + 상위 3(`leaders_json`) | 635개 TOP3 |
 | `GET /api/v2/categories/{key}/rankings?language=ko&limit=10` | 추적 10개 카테고리 TOP10 + `previous_rank` → 유통기한·1위 교체 | 100행 |
 | `GET /api/v2/entities/{id}/overview?language=ko` | 질문별 4주 언급률·6표면·함께 언급·4주 추이 | 브랜드 6개 |
 | `GET /api/v2/categories/{key}/questions?language=ko&limit=200` | v3 추적 11개 카테고리 활성 질문 후보 (v2 `--with-s4`는 5개 카테고리) | 질문 100개 |
@@ -52,7 +52,7 @@ python3 collector/collect.py --print-plan --v3 --only-questions   # v3 100질문
 
 ## 주간 자동 갱신 (매주 일요일 02:00 KST = `cron: '0 17 * * 6'` UTC)
 
-`.github/workflows/weekly-refresh.yml` → `collector/collect.py --with-s4 --refresh-log` → `scripts/build_public_seed.py` → `scripts/build_brand_dict.py` → 변경 시 커밋·푸시(시드·brand_dict·`docs/refresh-log.md`) → Render Auto-Deploy. **워크플로 파일은 GitHub 웹 UI(`deviance4` 세션)로 실제 커밋**(`2962971`)했고 `workflow_dispatch` 실측 실행 [Actions #5](https://github.com/deviance4/copypaste-sleuth/actions/runs/52200773094)(2026-12-28, `force=true`)에서 **테스트 71개 통과**를 확인했습니다. 저장소 Secret `GENRANK_API_KEY`가 아직 등록되지 않아 수집 단계는 `RuntimeError: GENRANK_API_KEY is not set`으로 차단 상태이며(웹 UI 비밀값 입력 실패 — 브라우저 자동 주입 불가), Secret 등록 전까지 주간 갱신은 같은 명령을 실행하는 **Pickle 주간 스케줄 작업(매주 일 02:00 KST)** 이 수행합니다. Secret을 한 번 등록하면(Repo Settings → Secrets and variables → Actions → New repository secret, 이름 `GENRANK_API_KEY`) 워크플로가 자동으로 대신합니다. 수동 절차: `GENRANK_API_KEY=… python3 collector/collect.py --with-s4 && python3 scripts/build_public_seed.py && python3 scripts/build_brand_dict.py`. **다음 자동 갱신: 2027-01-03(일) 02:00 KST (D-6)** — 푸터·`/status`에도 오늘 날짜(KST) 기준으로 동적 계산해 표시합니다. 실행 이력은 [`docs/refresh-log.md`](docs/refresh-log.md)에 남습니다.
+`.github/workflows/weekly-refresh.yml` → `collector/collect.py --with-s4 --refresh-log` → `scripts/build_public_seed.py` → `scripts/build_brand_dict.py` → 변경 시 커밋·푸시(시드·brand_dict·`docs/refresh-log.md`) → Render Auto-Deploy. **워크플로 파일은 GitHub 웹 UI(`deviance4` 세션)로 실제 커밋**(`2962971`)했고, 저장소 Secret `GENRANK_API_KEY`를 볼트 값 그대로 등록(평문 미노출)한 뒤 2026-12-28 10:48 KST `workflow_dispatch`(`force=true`) [Actions #6](https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314)이 **전 단계 성공**했습니다 — 테스트 71개 통과 → 수집기 36회 호출(S4 45질문·응답 263개, `findings_snapshot` 재계산 100질문·600응답, 일 한도 잔여 678/1000·월 잔여 9875) → 시드·브랜드 사전·`docs/refresh-log.md` 커밋 `3317814` 푸시 → Render Auto-Deploy. 직전 [Actions #5](https://github.com/deviance4/copypaste-sleuth/actions/runs/52200773094)의 `GENRANK_API_KEY is not set` 실패는 Secret 등록으로 해소됐습니다. 수동 절차: `GENRANK_API_KEY=… python3 collector/collect.py --with-s4 && python3 scripts/build_public_seed.py && python3 scripts/build_brand_dict.py`. **다음 자동 갱신: 2027-01-03(일) 02:00 KST (D-6)** — 푸터·`/status`에도 오늘 날짜(KST) 기준으로 동적 계산해 표시합니다. 실행 이력은 [`docs/refresh-log.md`](docs/refresh-log.md)에 남습니다.
 
 ## v3 새 기능 7줄
 
@@ -120,6 +120,6 @@ seed/flips.seed.json 공개 응답·집계만(7.0MB) · tests/ test_sleuth · te
 - `GET /sample/1` → `200` · `<title>샘플 1 · 지인 카톡 — 공유기·러닝화 추천 — 복붙 감별소</title>` · `og:image …/og/sample-1.png` · `canonical …/sample/1` · `og:type article`
 
 - 구현 지점: `server/render.py:render_head()` (title·description·canonical·og:*/twitter:*/robots 전부 페이지 인자) · `server/app.py` 라우트별 `og_path` 분기 · `_state_meta_override()` · `og.py` 1200×630 PNG 생성.
-- **Gemini(`Neon` + 사고 `높음`) 사후검증** (2026-12-28, 라이브 실캡처 4장 첨부): v2 60.2/80 대비 v3 예상 **69.5–72.0/80**(100점 환산 83.5–87.0), 지적 반영 후 **71.9–75.0/80**. 반영한 지적: ① 기본 샘플 1을 `지문 미검출` → **원산지 확정(Naver AI Tab 고정 면책문 100/100답변)**으로 교체 ② 참고 0–100 지수를 첫 폴드 아래 접힌 `<details>`로 이동 ③ 배수 산식 분자/분모 명시(`이 문장 66.7% (TOP3와 2/3곳 겹침) ÷ 실측 기준선 7.3%`) ④ AI 원문 발췌 질문을 판정 질문과 일치 ⑤ AI 맹점 문장을 결핍 주어로(`6개 AI 중 5곳이 … 한 마디도 안 꺼냄`) ⑥ 짧은 문장 `전체 보기` 숨김·상단 내비 `기준선` 링크·`/question` 평이화·검거 CTA. 남은 최우선 지적은 저장소 Secret `GENRANK_API_KEY` 등록 후 Actions 수집 성공 실행 1회(현재 차단 사실대로 기록).
+- **Gemini(`Neon` + 사고 `높음`) 사후검증** (2026-12-28, 라이브 실캡처 4장 첨부): v2 60.2/80 대비 v3 예상 **69.5–72.0/80**(100점 환산 83.5–87.0), 지적 반영 후 **71.9–75.0/80**. 반영한 지적: ① 기본 샘플 1을 `지문 미검출` → **원산지 확정(Naver AI Tab 고정 면책문 100/100답변)**으로 교체 ② 참고 0–100 지수를 첫 폴드 아래 접힌 `<details>`로 이동 ③ 배수 산식 분자/분모 명시(`이 문장 66.7% (TOP3와 2/3곳 겹침) ÷ 실측 기준선 7.3%`) ④ AI 원문 발췌 질문을 판정 질문과 일치 ⑤ AI 맹점 문장을 결핍 주어로(`6개 AI 중 5곳이 … 한 마디도 안 꺼냄`) ⑥ 짧은 문장 `전체 보기` 숨김·상단 내비 `기준선` 링크·`/question` 평이화·검거 CTA. 남은 최우선 지적이던 저장소 Secret `GENRANK_API_KEY` 등록·Actions 수집 성공 1회는 2026-12-28 [Actions #6](https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314) 전 단계 성공(커밋 `3317814`)으로 해소.
 
 출처: GenRank.com — 측정 주 2026-12-27 공개 API v2 응답. GenRank.com 순위는 AI 답변에서 이름이 오른 정도를 잰 것이며 제품의 품질이나 판매 순위가 아닙니다.

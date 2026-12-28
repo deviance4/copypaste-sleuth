@@ -13,7 +13,7 @@ stored or written to the seed. Every call goes through collector/genrank_client.
 
 Pipeline (weekly-refresh.yml, Sunday 02:00 KST = Saturday 17:00 UTC cron `0 17 * * 6`):
   1. GET /runs?language=ko&weeks=2                  → runs (a newer completed week is required unless --force)
-  2. GET /categories?language=ko&limit=1000         → categories (622 keys + leaders)
+  2. GET /categories?language=ko&limit=1000         → categories (657 keys + leaders, 635 with TOP3)
   3. GET /categories/{key}/rankings?language=ko&limit=10  × tracked 10 → rankings · category_snapshots · flips
   4. GET /entities/{id}/overview?language=ko        × stored overview entities (6) → entity_overviews
   5. (--with-s4 / --only-questions)
@@ -714,7 +714,9 @@ def main(argv=None) -> int:
             client = GenRankClient(conn, base_url=args.api_base)
             out = run(conn, client, force=args.force, with_s4=args.with_s4,
                       only_questions=args.only_questions, citations=cit, v3=args.v3)
-        if args.refresh_log or os.environ.get("GITHUB_ACTIONS") == "true":
+        # GitHub Actions auto-mode writes the real refresh log only for the real API endpoint.
+        # Test runs (--api-base mock, run with GITHUB_ACTIONS=true in CI) must not append to it.
+        if args.refresh_log or (os.environ.get("GITHUB_ACTIONS") == "true" and args.api_base == BASE_URL):
             _write_refresh_log(conn, out)
         print("[collect] " + json.dumps(out, ensure_ascii=False))
         return 0

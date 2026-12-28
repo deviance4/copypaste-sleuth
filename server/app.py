@@ -465,8 +465,9 @@ class Handler(BaseHTTPRequestHandler):
             elif stem == "status":
                 nq = (index.findings or {}).get("n_questions")
                 nr = (index.findings or {}).get("n_responses")
+                n_ranked = sum(1 for c in index.categories.values() if c["ranked"])
                 card = og.render_card(f"측정 주 {week} · 데이터 출처", "복붙 감별소 데이터 출처·상태",
-                                      f"GenRank.com 공개 API v2 · 561개 카테고리 TOP3 · 추적 10곳 TOP10 · 실측 {nq}질문 {nr}응답",
+                                      f"GenRank.com 공개 API v2 · {n_ranked}개 카테고리 TOP3 · 추적 10곳 TOP10 · 실측 {nq}질문 {nr}응답",
                                       None, None, "green", footer)
             elif stem == "baseline":
                 f = index.findings or {}

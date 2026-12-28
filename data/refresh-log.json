@@ -1,27 +1,5 @@
 [
  {
-  "finished_at": "2026-12-28T01:48:18Z",
-  "week_start": "2027-01-03",
-  "calls": 18,
-  "quota_remaining": 999,
-  "quota_limit": 1000,
-  "quota_month_remaining": null,
-  "questions": 0,
-  "responses": 0,
-  "run_url": "https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314"
- },
- {
-  "finished_at": "2026-12-28T01:48:19Z",
-  "week_start": "2026-12-27",
-  "calls": 17,
-  "quota_remaining": 999,
-  "quota_limit": 1000,
-  "quota_month_remaining": null,
-  "questions": 100,
-  "responses": 600,
-  "run_url": "https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314"
- },
- {
   "finished_at": "2026-12-28T01:49:04Z",
   "week_start": "2026-12-27",
   "calls": 36,

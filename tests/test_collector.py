@@ -153,9 +153,11 @@ class MiscTests(unittest.TestCase):
         from common import db as dbm2
         tmp = Path(__import__("tempfile").mkdtemp()) / "seed-test.db"
         self.assertTrue(dbm2.seed_database(str(tmp), ROOT / "seed" / "flips.seed.json"))
+        seed = json.loads((ROOT / "seed" / "flips.seed.json").read_text(encoding="utf-8"))
+        expected_cats = len(seed["tables"]["categories"])  # tracks the weekly seed, not a frozen count
         conn = dbm2.connect(str(tmp))
         try:
-            self.assertEqual(conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0], 622)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0], expected_cats)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM entity_overviews").fetchone()[0], 6)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM flips WHERE week_start='2026-12-27'").fetchone()[0], 6)
             # private collector tables never come from the seed
@@ -163,7 +165,7 @@ class MiscTests(unittest.TestCase):
         finally:
             conn.close()
         mem = dbm2.memory_from_seed()
-        self.assertEqual(mem.execute("SELECT COUNT(*) FROM categories").fetchone()[0], 622)
+        self.assertEqual(mem.execute("SELECT COUNT(*) FROM categories").fetchone()[0], expected_cats)
         mem.close()
 
 
