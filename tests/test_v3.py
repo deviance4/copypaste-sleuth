@@ -190,7 +190,12 @@ class V3Tests(_ServerCase):
             self.assertEqual(complex_["origin"]["tier"], "complex")
             self.assertEqual(complex_["origin"]["confidence"], "유력")
             self.assertEqual(complex_["origin"]["model_id"], "google/gemini-3.5-flash-lite")
-            none = sleuth.analyze(idx, sleuth.SAMPLES[0]["text"])
+            # sample 1 carries the measured Naver AI Tab disclaimer → hard 확정 (first-impression demo)
+            s1 = sleuth.analyze(idx, sleuth.SAMPLES[0]["text"])
+            self.assertEqual(s1["origin"]["tier"], "hard")
+            self.assertEqual(s1["origin"]["model_id"], "serpapi/naver-ai-mode")
+            self.assertIn("원산지 확정", _get("/sample/1")[2].decode("utf-8"))
+            none = sleuth.analyze(idx, "공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아.")
             self.assertEqual(none["origin"]["tier"], "none")
             self.assertEqual(none["origin"]["stamp_label"], "지문 미검출")
             self.assertIn("실측 기준선 대조", none["origin"]["line"])
@@ -218,7 +223,16 @@ class V3Tests(_ServerCase):
             html = _get("/sample/1")[2].decode("utf-8")
             self.assertIn(f"실측 평균 대비 {v['mult']:g}배 겹침", html)
             self.assertIn("이 문장 66.7%", html)
-            self.assertIn("실측 기준선", html)
+            self.assertIn(f"TOP3와 {v['inter_n']}/{v['union_n']}곳 겹침", html)
+            self.assertIn("÷ 실측 기준선", html)
+            self.assertIn("이 질문 6표면 TOP3 겹침 평균", html)
+            # legacy 0–100 score is folded into a closed <details> below the fold actions
+            self.assertIn('<details class="legacy-score">', html)
+            self.assertLess(html.index('class="fold-actions"'), html.index('class="legacy-score"'))
+            # excerpt question now agrees with the verdict question (no cross-topic mismatch)
+            ex = res["ai_excerpt"]
+            self.assertEqual(ex["slug"], v["question_slug"])
+            self.assertEqual(ex["question_text"], v["question_text"])
         finally:
             conn.close()
 
@@ -245,7 +259,8 @@ class V3Tests(_ServerCase):
             self.assertIn("내 예산·용도는 묻지 않은 추천입니다", res["blindspot"]["line"])
             some = sleuth.analyze(idx, sleuth.SAMPLES[0]["text"])
             self.assertEqual(some["blindspot"]["kind"], "some")
-            self.assertIn("곳이 단점·주의", some["blindspot"]["line"])
+            self.assertEqual(some["blindspot"]["k"], 1)
+            self.assertIn("6개 AI 중 5곳이 단점·주의·아쉬·한계·부족을 한 마디도 안 꺼냄", some["blindspot"]["line"])
             self.assertNotIn("예산·용도", some["blindspot"]["line"])
         finally:
             conn.close()

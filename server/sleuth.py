@@ -548,6 +548,7 @@ def baseline_verdict(index: "Index", res: dict[str, Any]) -> dict[str, Any]:
     }
     return {"available": True, "category_key": best["key"], "category_name": best["name"],
             "matched": matched, "top3": top3, "a": round(a, 4), "b": round(b, 4),
+            "inter_n": len(inter), "union_n": len(union),
             "mult": round(mult, 2) if mult is not None else None, "baseline": row,
             "question": qmatch, "question_matched": bool(qmatch),
             "question_slug": qmatch["slug"] if qmatch else None,
@@ -638,7 +639,8 @@ def blindspot_line(index: "Index", res: dict[str, Any]) -> dict[str, Any]:
                     f"(전체 {n_ans}답변 평균 {round(any_rate * 100, 1):g}%) — "
                     "내 예산·용도는 묻지 않은 추천입니다.")
             return {"kind": "zero", "question_slug": slug, "question_text": q_text, "k": 0, "line": line}
-        line = (f"이 질문 6표면 중 {k}곳이 단점·주의·아쉬·한계·부족을 언급"
+        miss = max(0, 6 - k)
+        line = (f"AI 맹점: 6개 AI 중 {miss}곳이 단점·주의·아쉬·한계·부족을 한 마디도 안 꺼냄"
                 f"(전체 {n_ans}답변 평균 {round(any_rate * 100, 1):g}%).")
         return {"kind": "some", "question_slug": slug, "question_text": q_text, "k": k, "line": line}
     line = (f"AI 답변 {n_ans}개 중 단점·주의·아쉬·한계·부족 언급은 {round(any_rate * 100, 1):g}% — "
@@ -958,8 +960,9 @@ def analyze(index: Index, text: str) -> dict[str, Any]:
         "matched_count": len(brand_names),
     }
     result["follow_ups"] = _follow_ups(result, index)
-    result["ai_excerpt"] = pick_ai_excerpt(index, result, index.week)
     result["verdict"] = baseline_verdict(index, result)
+    result["ai_excerpt"] = pick_ai_excerpt(index, result, index.week,
+                                           prefer_slug=(result["verdict"] or {}).get("question_slug"))
     result["origin"] = surface_fingerprint(index, text, result)
     result["blindspot"] = blindspot_line(index, result)
     f = index.findings or {}
@@ -1109,7 +1112,8 @@ def _citation_details(citations: list[dict[str, Any]], limit: int = 2,
     return out
 
 
-def pick_ai_excerpt(index: Index, res: dict[str, Any], week: str) -> dict[str, Any] | None:
+def pick_ai_excerpt(index: Index, res: dict[str, Any], week: str,
+                    prefer_slug: str | None = None) -> dict[str, Any] | None:
     """S4: 실제 AI 답변 원문 1문장 발췌 + 인용 도메인 — 표면 1개만, 없으면 None(블록 생략).
 
     Deterministic selection (no hard-coding):
@@ -1130,6 +1134,7 @@ def pick_ai_excerpt(index: Index, res: dict[str, Any], week: str) -> dict[str, A
     mset = set(matched)
     order = {sid: i for i, (sid, _) in enumerate(SURFACES)}
     best: tuple | None = None
+    best_pref: tuple | None = None
     for slug, rows in index.question_results.items():
         if not rows:
             continue
@@ -1158,17 +1163,21 @@ def pick_ai_excerpt(index: Index, res: dict[str, Any], week: str) -> dict[str, A
             if chosen is None:
                 continue
             key = (-q_score, -mentions, order.get(r["model_id"], 99), slug)
+            details = _citation_details(r["citations"], brands=res.get("brands"))
+            rec = (key, {
+                "slug": slug, "question_text": q_text, "model_name": r["model_name"],
+                "model_id": r["model_id"], "excerpt": _clip_sentence(chosen),
+                "domains": [d["domain"] for d in details], "domain_tags": details,
+                "mentions": mentions,
+                "week": r.get("week_start") or week, "overlap": overlap[:3],
+                "entity_hits": ent_hits[:3],
+            })
             if best is None or key < best[0]:
-                details = _citation_details(r["citations"], brands=res.get("brands"))
-                best = (key, {
-                    "slug": slug, "question_text": q_text, "model_name": r["model_name"],
-                    "model_id": r["model_id"], "excerpt": _clip_sentence(chosen),
-                    "domains": [d["domain"] for d in details], "domain_tags": details,
-                    "mentions": mentions,
-                    "week": r.get("week_start") or week, "overlap": overlap[:3],
-                    "entity_hits": ent_hits[:3],
-                })
-    return best[1] if best else None
+                best = rec
+            if prefer_slug and slug == prefer_slug and (best_pref is None or key < best_pref[0]):
+                best_pref = rec
+    chosen_best = best_pref or best
+    return chosen_best[1] if chosen_best else None
 
 
 # ------------------------------------------------------------------- samples
@@ -1177,7 +1186,8 @@ SAMPLES: list[dict[str, str]] = [
         "n": 1, "slug": "kakao",
         "label": "지인 카톡",
         "title": "지인 카톡 — 공유기·러닝화 추천",
-        "text": "공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아.",
+        "text": ("공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아.\n"
+                 "AI 답변으로 정확하지 않은 정보가 포함될 수 있어요."),
     },
     {
         "n": 2, "slug": "blog",

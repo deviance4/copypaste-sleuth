@@ -129,8 +129,8 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
     base = (site_url or "").rstrip("/")
     og_image = f"{base}{og_path}"
     canonical = f"{base}{path}"
-    nav = [("/", "검거소", "home"), ("/chat", "단톡방 검거", "chat"), ("/sample/1", "샘플 영수증", "sample"),
-           ("/status", "데이터 출처", "status")]
+    nav = [("/", "검거소", "home"), ("/chat", "단톡방", "chat"), ("/baseline", "기준선", "baseline"),
+           ("/sample/1", "샘플", "sample"), ("/status", "데이터 출처", "status")]
     def _nav_link(href: str, label: str, key: str) -> str:
         cur = ' aria-current="page"' if key == active else ""
         return f'<a href="{href}"{cur}>{label}</a>'
@@ -482,7 +482,10 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
     else:
         v_line = "매칭 브랜드 없음"
     if verdict.get("available"):
-        v_sub = f"이 문장 {pct_round(verdict.get('a'))} · 실측 기준선 {pct_round(verdict.get('b'))}"
+        v_sub = f"이 문장 {pct_round(verdict.get('a'))}"
+        if verdict.get("inter_n") is not None:
+            v_sub += f" (TOP3와 {verdict.get('inter_n')}/{verdict.get('union_n')}곳 겹침)"
+        v_sub += f" ÷ 실측 기준선 {pct_round(verdict.get('b'))} (이 질문 6표면 TOP3 겹침 평균)"
         if verdict.get("question_text"):
             v_sub += f" · ‘{verdict['question_text']}’ 기준"
         else:
@@ -533,8 +536,13 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
     payload = sleuth_mod.vault_payload({**res, "id": receipt_id})
     vault_json = esc(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
     verdict_slug = verdict.get("question_slug")
-    q_links = (f'<p class="verdict-links"><a href="/question/{esc(verdict_slug)}">질문 실측 기준선 →</a> '
-               f'{_ext(genrank_question_url(verdict_slug), "GenRank.com 질문 ↗")}</p>') if verdict_slug else ""
+    q_links = (f'<p class="verdict-links"><a href="/question/{esc(verdict_slug)}">이 질문 실측 기준선 →</a></p>'
+               if verdict_slug else "")
+    legacy_score = (f'<details class="legacy-score"><summary>참고 지수 펼치기</summary>'
+                    f'<p class="stamp-summary"><span class="mono">참고 순열 복붙 지수 {echo}/100 · '
+                    f'{esc(stamp.get("label"))}</span></p>'
+                    f'<p class="legacy-note">기존 v2 추정 지수(0–100, 공식 GenRank 점수 아님) — '
+                    f'이 영수증의 주인공 판정은 위 원산지 도장과 실측 기준선 배수입니다.</p></details>')
     actions = f"""
   <div class="fold-actions" role="group" aria-label="바로 할 일">
     <button type="button" class="btn btn-primary btn-sm" data-vault-save data-vault="{vault_json}" data-toast="검거함에 보관했습니다 — 첫 화면 내 검거함에서 다시 볼 수 있어요">검거함 저장 · 일요일 재검거</button>
@@ -550,12 +558,12 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
       <p class="verdict-line"><strong>{esc(v_line)}</strong></p>
       <p class="verdict-sub mono">{esc(v_sub)}</p>
       {q_links}
-      <p class="stamp-summary"><span class="mono">참고 순열 복붙 지수 {echo}/100 · {esc(stamp.get('label'))}</span></p>
     </div>
   </div>
   {blind_html}
   {ledger}
-  {actions}"""
+  {actions}
+  {legacy_score}"""
 
 
 def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample: bool = False,
@@ -596,7 +604,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     {sample_note}
   </header>
   <hr class="dash">
-  <section class="receipt-quote" aria-label="붙여넣은 문장">
+  <section class="receipt-quote{' quote-long' if len(res['text']) > 96 else ''}" aria-label="붙여넣은 문장">
     <p class="receipt-label">붙여넣은 문장 <span class="label-sub">형광펜 = GenRank.com 순위에 기록된 브랜드</span></p>
     <input type="checkbox" id="{esc(qid)}" class="quote-toggle" hidden>
     <p class="quote-text quote-clamp">{highlight(res["text"], res["matches"])}</p>
@@ -1042,20 +1050,23 @@ def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
   </section>"""
     blind_txt = ("단점·주의 언급 0/6표면" if blind_k == 0
                  else (f"단점·주의 언급 {blind_k}표면" if blind_k is not None else "맹점 기록 없음"))
-    maj_txt = " · 4곳 이상 합의" if baseline.get("top1_majority4") else ""
+    maj_txt = ""
+    if baseline.get("top1_majority4"):
+        _fq = index.findings or {}
+        maj_txt = f" · 4곳 이상 합의(완전 합의 포함) {pct_round(_fq.get('top1_majority4_rate'))}"
     body = f"""
 <article class="page">
   <header class="page-head">
-    <p class="kicker"><span class="week-badge">질문</span> · 측정 주 {esc(week)} · {n_surf}표면 응답 · 출처: GenRank.com</p>
+    <p class="kicker"><span class="week-badge">질문</span> 측정 주 {esc(week)} · {n_surf}표면 응답 · 출처: GenRank.com</p>
     <h1>“{esc(q_text)}”</h1>
-    <p class="lead">이 질문 1건에 대한 6표면 AI 답변 실측 기준선입니다 — {esc(agree)} · 공통 인용 도메인 {cit_inter}개 · TOP3 Jaccard 평균 {pct_round(jac)}.</p>
-    <p class="match-links">{_ext(genrank_question_url(slug), "GenRank.com 질문 페이지 →")} <a href="/baseline">감별 기준선 전표 →</a></p>
+    <p class="lead">이 질문 1건에 대한 6표면 AI 답변 실측 기준선입니다 — {esc(agree)} · 공통 인용 도메인 {cit_inter}개 · 표면 간 겹침(Jaccard) 평균 {pct_round(jac)}.</p>
+    <p class="match-links"><a class="btn btn-primary btn-sm" href="/#sleuth-form">이 질문 추천 문장 바로 검거하기</a> {_ext(genrank_question_url(slug), "GenRank.com 질문 페이지 →")} <a href="/baseline">감별 기준선 전표 →</a></p>
   </header>
   <section class="receipt sheet" aria-label="질문 실측 기준선">
     <h2 class="block-title">이 질문의 실측 기준선</h2>
     <ul class="ledger">
       <li><span class="ledger-k">1위 합의</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(agree)}{maj_txt}</span></li>
-      <li><span class="ledger-k">표면 TOP3 겹침</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">Jaccard 평균 {pct_round(jac)} · 단일 표면 전용 {pct_round(single_share)}</span></li>
+      <li><span class="ledger-k">표면 TOP3 겹침</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">표면 간 겹침(Jaccard) 평균 {pct_round(jac)} · 단일 표면 전용 {pct_round(single_share)}</span></li>
       <li><span class="ledger-k">인용 도메인</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">공통 {cit_inter}개 · 합집합 {cit_union}개</span></li>
       <li><span class="ledger-k">AI 맹점</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(blind_txt)}</span></li>
     </ul>
@@ -1067,7 +1078,7 @@ def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
     short_q = q_text[:34] + ("…" if len(q_text) > 34 else "")
     title = f"{short_q} — 6표면 {agree_short} | {SITE_NAME}"
     desc = (f"GenRank.com 질문 ‘{q_text}’ — 6표면 AI 답변 {n_surf}개에서 {agree}, 공통 인용 도메인 {cit_inter}개, "
-            f"TOP3 Jaccard 평균 {pct_round(jac)}. 출처: GenRank.com.")
+            f"표면 간 겹침(Jaccard) 평균 {pct_round(jac)}. 출처: GenRank.com.")
     return body, title, desc
 
 
@@ -1094,7 +1105,8 @@ def baseline_body(index, week: str) -> str:
     rows = [
         ("① 6표면 1위 완전 합의",
          f"{pct_round(f.get('top1_unanimous_rate'))} ({f.get('top1_unanimous_count')}/{f.get('n_questions')})"
-         f" · 4곳 이상 합의조차 없는 질문 {pct_round(f.get('no_majority_rate'))} ({f.get('no_majority_count')})",
+         f" · 4곳 이상 합의(완전 합의 포함) {pct_round(f.get('top1_majority4_rate'))} ({f.get('top1_majority4_count')})"
+         f" · 합의조차 없는 질문 {pct_round(f.get('no_majority_rate'))} ({f.get('no_majority_count')})",
          qlink(ex.get("unanimous_question"))),
         ("② 6표면 공통 인용 도메인",
          f"0개인 질문 {f.get('cit_zero_questions')}/{f.get('cit_questions')} ({pct_round(f.get('cit_zero_rate'))})"
