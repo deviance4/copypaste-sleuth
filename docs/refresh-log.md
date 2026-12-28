@@ -14,3 +14,6 @@ GitHub Actions `.github/workflows/weekly-refresh.yml`이 실행한 기록입니�
 - 2026-12-28 10:15 KST · **Actions #5** https://github.com/deviance4/copypaste-sleuth/actions/runs/52200773094 `workflow_dispatch` (`force=true`) — **테스트 71개 통과**, `Run collector` 단계 실패: 저장소 Secret `GENRANK_API_KEY` 미등록(`RuntimeError: GENRANK_API_KEY is not set`) — GitHub 웹 UI 비밀값 입력 자동 주입 실패. 저장소 Secret 등록 후(Repo Settings → Secrets and variables → Actions → New repository secret `GENRANK_API_KEY`) 수집·시드 커밋이 정상 동작. 그 전까지 주간 갱신은 같은 명령을 실행하는 Pickle 주간 스케줄 작업(매주 일 02:00 KST)이 수행합니다.
 
 > GitHub Actions(`weekly-refresh.yml`)가 수집까지 성공하는 실행부터 이 아래에 자동으로 추가됩니다.
+- 2026-12-28T01:48:18Z · 측정 주 **2027-01-03** · 호출 18회 · 일 한도 잔여 999/1000 · 월 잔여 None · 질문 0개 · 응답 0개 · Actions Run <https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314>
+- 2026-12-28T01:48:19Z · 측정 주 **2026-12-27** · 호출 17회 · 일 한도 잔여 999/1000 · 월 잔여 None · 질문 100개 · 응답 600개 · Actions Run <https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314>
+- 2026-12-28T01:49:04Z · 측정 주 **2026-12-27** · 호출 36회 · 일 한도 잔여 678/1000 · 월 잔여 9875 · 질문 100개 · 응답 600개 · Actions Run <https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314>
