@@ -1,6 +1,7 @@
 name: weekly-refresh
 
 # 매주 일요일 02:00 KST (토요일 17:00 UTC) — GenRank 주간 측정은 일요일 00:00 시작 ~ 01:30 KST 완료.
+# 일요일은 대회 키 일 한도가 100회(분 10회)이므로 S4는 추적 5개 카테고리+overview 질문(≤50질문)만 갱신한다.
 # collector/collect.py → scripts/build_public_seed.py → scripts/build_brand_dict.py → 변경 시 커밋·푸시
 # → Render Auto-Deploy (main). Secret: GENRANK_API_KEY (저장소·로그·시드에 평문 기록 없음).
 on:
@@ -55,7 +56,7 @@ jobs:
           if [ "${{ github.event.inputs.force }}" = "true" ]; then
             EXTRA="$EXTRA --force"
           fi
-          python3 collector/collect.py --db data/flips.db $EXTRA
+          python3 collector/collect.py --db data/flips.db $EXTRA --refresh-log
 
       - name: Rebuild public seed (leak-scanned, public tables only)
         run: python3 scripts/build_public_seed.py --db data/flips.db --out seed/flips.seed.json
@@ -67,7 +68,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add seed/flips.seed.json server/static/brand_dict.json
+          git add seed/flips.seed.json server/static/brand_dict.json docs/refresh-log.md data/refresh-log.json
           if git diff --cached --quiet; then
             echo "no seed changes — nothing to commit"
             exit 0

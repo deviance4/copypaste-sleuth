@@ -14,8 +14,21 @@ SEED_PATH = ROOT / "seed" / "flips.seed.json"
 # Tables that hold only public GenRank.com responses.
 # The collector's private working tables (API call log, ETag body cache) are never seeded.
 PUBLIC_TABLES = ("runs", "categories", "tracked_categories", "category_snapshots", "rankings",
-                 "flips", "entity_overviews", "category_history", "question_results", "category_citations")
+                 "flips", "entity_overviews", "category_history", "question_results", "category_citations",
+                 # v3 public aggregates (computed by collector from the public API responses above)
+                 "category_citation_surfaces", "category_citation_types", "matrix_cells",
+                 "source_surfaces", "source_types", "source_domains", "panel_models",
+                 "empirical_baselines", "exclusive_brands", "surface_fingerprints",
+                 "blindspot_rates", "domain_stats", "domain_bias", "findings_snapshot")
 PUBLIC_META_KEYS = ("latest_completed_week",)
+
+# Columns added to v2 tables after the first release (applied to existing stores on init_db)
+_COLUMN_MIGRATIONS = (
+    ("question_results", "category_key", "TEXT"),
+    ("question_results", "categories_json", "TEXT"),
+    ("category_citations", "models", "INTEGER"),
+    ("category_citations", "by_model_json", "TEXT"),
+)
 
 
 def db_path(override: str | None = None) -> str:
@@ -37,6 +50,10 @@ def connect(path: str | None = None) -> sqlite3.Connection:
 def init_db(conn: sqlite3.Connection) -> None:
     sql = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(sql)
+    for table, col, decl in _COLUMN_MIGRATIONS:
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if cols and col not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     conn.commit()
 
 

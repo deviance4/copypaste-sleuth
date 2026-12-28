@@ -169,3 +169,173 @@ CREATE INDEX IF NOT EXISTS idx_flips_week ON flips (week_start);
 CREATE INDEX IF NOT EXISTS idx_api_calls_ts ON api_calls (ts);
 CREATE INDEX IF NOT EXISTS idx_question_results_slug ON question_results (slug, week_start);
 CREATE INDEX IF NOT EXISTS idx_category_citations_cat ON category_citations (category_key, week_start);
+
+-- ===================== v3 (2026-12-28): provenance forensics =====================
+-- question_results gains category_key / categories_json (migrated in common/db.py for older DBs)
+-- category_citations gains models / by_model_json (migrated in common/db.py)
+
+CREATE TABLE IF NOT EXISTS category_citation_surfaces (
+  category_key TEXT NOT NULL,
+  week_start   TEXT NOT NULL,
+  model_id     TEXT NOT NULL,
+  asked        INTEGER,
+  answers      INTEGER,
+  cited_answers INTEGER,
+  PRIMARY KEY (category_key, week_start, model_id)
+);
+
+CREATE TABLE IF NOT EXISTS category_citation_types (
+  category_key TEXT NOT NULL,
+  week_start   TEXT NOT NULL,
+  type         TEXT NOT NULL,
+  model_id     TEXT NOT NULL,
+  responses    INTEGER,
+  questions    INTEGER,
+  answers      INTEGER,
+  PRIMARY KEY (category_key, week_start, type, model_id)
+);
+
+CREATE TABLE IF NOT EXISTS matrix_cells (
+  category_key TEXT NOT NULL,
+  week_start   TEXT NOT NULL,
+  from_week    TEXT,
+  to_week      TEXT,
+  entity_id    TEXT,
+  entity_slug  TEXT,
+  entity_name  TEXT,
+  rank         INTEGER,
+  model_id     TEXT NOT NULL,
+  trials       INTEGER,
+  mentions     INTEGER,
+  PRIMARY KEY (category_key, week_start, entity_id, model_id)
+);
+
+CREATE TABLE IF NOT EXISTS source_surfaces (
+  week_start    TEXT NOT NULL,
+  model_id      TEXT NOT NULL,
+  asked         INTEGER,
+  answers       INTEGER,
+  cited_answers INTEGER,
+  PRIMARY KEY (week_start, model_id)
+);
+
+CREATE TABLE IF NOT EXISTS source_types (
+  week_start TEXT NOT NULL,
+  type       TEXT NOT NULL,
+  model_id   TEXT NOT NULL,
+  responses  INTEGER,
+  questions  INTEGER,
+  answers    INTEGER,
+  PRIMARY KEY (week_start, type, model_id)
+);
+
+CREATE TABLE IF NOT EXISTS source_domains (
+  week_start     TEXT NOT NULL,
+  domain         TEXT NOT NULL,
+  type           TEXT,
+  responses      INTEGER,
+  questions      INTEGER,
+  by_model_json  TEXT,
+  PRIMARY KEY (week_start, domain)
+);
+
+CREATE TABLE IF NOT EXISTS panel_models (
+  week_start     TEXT NOT NULL,
+  model_id       TEXT NOT NULL,
+  name           TEXT,
+  provider       TEXT,
+  weight         REAL,
+  effective_from TEXT,
+  web_search     INTEGER,
+  collection     TEXT,
+  retired        INTEGER DEFAULT 0,
+  retired_at     TEXT,
+  PRIMARY KEY (week_start, model_id)
+);
+
+-- Precomputed aggregates (rebuilt by collector after every collection; SSR reads them without computing)
+CREATE TABLE IF NOT EXISTS empirical_baselines (
+  question_slug       TEXT NOT NULL,
+  week_start          TEXT NOT NULL,
+  question_text       TEXT,
+  category_key        TEXT,
+  n_answers           INTEGER,
+  n_surfaces          INTEGER,
+  top1_unanimous      INTEGER,
+  top1_majority4      INTEGER,
+  no_majority         INTEGER,
+  top1_vote_hist_json TEXT,
+  top3_jaccard_mean   REAL,
+  top3_single_surface_share REAL,
+  top3_common_share   REAL,
+  top3_slots          INTEGER,
+  top5_single_surface_share REAL,
+  cit_intersection    INTEGER,
+  cit_zero            INTEGER,
+  cit_union_size      INTEGER,
+  blindspot_rate      REAL,
+  blindspot_surfaces  INTEGER,
+  blindspot_zero      INTEGER,
+  PRIMARY KEY (question_slug, week_start)
+);
+
+CREATE TABLE IF NOT EXISTS exclusive_brands (
+  question_slug TEXT NOT NULL,
+  week_start    TEXT NOT NULL,
+  entity_name   TEXT NOT NULL,
+  surfaces_seen INTEGER,
+  only_surface  TEXT,
+  rank_pos      INTEGER,
+  PRIMARY KEY (question_slug, week_start, entity_name)
+);
+
+CREATE TABLE IF NOT EXISTS surface_fingerprints (
+  model_id   TEXT NOT NULL,
+  week_start TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  pattern    TEXT NOT NULL,
+  hits       INTEGER,
+  n_answers  INTEGER,
+  PRIMARY KEY (model_id, week_start, kind, pattern)
+);
+
+CREATE TABLE IF NOT EXISTS blindspot_rates (
+  week_start TEXT NOT NULL,
+  term       TEXT NOT NULL,
+  answers    INTEGER,
+  n_answers  INTEGER,
+  PRIMARY KEY (week_start, term)
+);
+
+CREATE TABLE IF NOT EXISTS domain_stats (
+  week_start       TEXT NOT NULL,
+  domain           TEXT NOT NULL,
+  type             TEXT,
+  responses        INTEGER,
+  questions        INTEGER,
+  categories_count INTEGER,
+  share            REAL,
+  in_all_categories INTEGER DEFAULT 0,
+  PRIMARY KEY (week_start, domain)
+);
+
+CREATE TABLE IF NOT EXISTS domain_bias (
+  model_id   TEXT NOT NULL,
+  week_start TEXT NOT NULL,
+  domain     TEXT NOT NULL,
+  responses  INTEGER,
+  answers    INTEGER,
+  share      REAL,
+  PRIMARY KEY (model_id, week_start, domain)
+);
+
+CREATE TABLE IF NOT EXISTS findings_snapshot (
+  week_start  TEXT NOT NULL,
+  key         TEXT NOT NULL,
+  value_json  TEXT NOT NULL,
+  computed_at TEXT,
+  PRIMARY KEY (week_start, key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_matrix_cat_week ON matrix_cells (category_key, week_start);
+CREATE INDEX IF NOT EXISTS idx_exclusive_q ON exclusive_brands (question_slug, week_start);

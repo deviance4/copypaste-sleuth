@@ -56,6 +56,13 @@ def pct_txt(x) -> str:
         return "—"
 
 
+def pct_round(x, digits: int = 1) -> str:
+    try:
+        return f"{round(float(x) * 100, digits):g}%"
+    except (TypeError, ValueError):
+        return "—"
+
+
 def source_line(week: str) -> str:
     return f'<span class="src">출처: GenRank.com · 측정 주 {esc(week)}</span>'
 
@@ -124,6 +131,7 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
     canonical = f"{base}{path}"
     nav = [("/", "검거소", "home"), ("/chat", "단톡방 검거", "chat"), ("/sample/1", "샘플 영수증", "sample"),
            ("/status", "데이터 출처", "status")]
+    _ = nav
     nav_html = "".join(
         f'<a href="{href}"{" aria-current=\"page\"" if key == active else ""}>{label}</a>'
         for href, label, key in nav
@@ -153,7 +161,7 @@ def page_shell(*, title: str, description: str, og_path: str, path: str, site_ur
   <div class="colophon-inner">
     <p class="source-line">출처: GenRank.com · 측정 주 {esc(week)} · 다음 자동 갱신 {esc(nri['refresh_at'])} ({esc(nri['dday'])}) · GitHub Actions <span class="mono">weekly-refresh.yml</span> · {_ext(genrank_home(), "GenRank.com 한국어 인덱스 ↗")}</p>
     <p>복붙 감별소는 GenRank.com 공개 API v2로 받은 AI 추천 순위·표면 언급 기록과 붙여넣은 문장을 대조해 <strong>의심 신호</strong>를 보여줍니다. 복붙 여부를 단정하지 않으며, GenRank.com 순위는 AI 답변에서 이름이 오른 정도를 잰 것으로 제품의 품질이나 판매 순위가 아닙니다.</p>
-    <p class="colophon-links"><a href="/status">데이터 출처·상태</a> · <a href="/chat">카톡 단톡방 .txt 검거</a> · <a href="/sample/1">샘플 1</a> · <a href="/sample/2">샘플 2</a> · <a href="/sample/3">샘플 3</a> · <a href="/?state=empty">빈 결과 상태</a> · <a href="/?state=error">오류 폴백 상태</a></p>
+    <p class="colophon-links"><a href="/baseline">감별 기준선 전표</a> · <a href="/status">데이터 출처·상태</a> · <a href="/chat">카톡 단톡방 .txt 검거</a> · <a href="/sample/1">샘플 1</a> · <a href="/sample/2">샘플 2</a> · <a href="/sample/3">샘플 3</a> · <a href="/?state=empty">빈 결과 상태</a> · <a href="/?state=error">오류 폴백 상태</a></p>
   </div>
 </footer>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -334,22 +342,25 @@ def _brand_lines(res: dict, week: str) -> str:
 
 
 def _ai_excerpt_html(res: dict, week: str) -> str:
-    """S4: 실제 AI 답변 원문 1문장 발췌 + 인용 도메인 + 질문 원문 링크 — 표면 1개만, 없으면 블록 생략."""
+    """S4: 실제 AI 답변 원문 1문장 발췌 + 인용 출처 성격 태그 + 질문 원문 링크 — 표면 1개만, 없으면 블록 생략."""
     ex = res.get("ai_excerpt")
     if not ex:
         return ""
     doms = ex.get("domains") or []
+    details = ex.get("domain_tags") or [{"domain": d, "character": ""} for d in doms]
     dom_html = (f'<p class="ai-domains">이 답변이 인용한 출처: '
-                + " · ".join(f'<span class="mono">{esc(d)}</span>' for d in doms) + "</p>") if doms else ""
+                + " · ".join(
+                    f'<span class="nowrap"><span class="mono">{esc(d["domain"])}</span>'
+                    + (f' <span class="cite-tag">{esc(d["character"])}</span>' if d.get("character") else "")
+                    + "</span>" for d in details) + "</p>") if details else ""
     q_url = genrank_question_url(ex["slug"])
     return f"""
-  <hr class="dash">
   <section class="block ai-excerpt" aria-label="실제 AI 답변 원문 · 인용 출처">
     <h3 class="block-title">실제 AI 답변 원문 · 인용 출처 <span class="label-sub">측정 주 {esc(ex.get('week') or week)}</span></h3>
     <p class="ai-src-line">가장 닮은 실제 답변: <strong>{esc(ex["model_name"])}</strong> — 「{esc(ex["question_text"])}」</p>
     <blockquote class="ai-quote">“{esc(ex["excerpt"])}”</blockquote>
     {dom_html}
-    <p class="match-links"><a href="{esc(q_url)}" target="_blank" rel="noopener">GenRank 질문 원문 →</a> <span class="src">출처: GenRank.com · 측정 주 {esc(ex.get('week') or week)}</span></p>
+    <p class="match-links"><a href="/question/{esc(ex['slug'])}">이 질문 실측 기준선 →</a> <a href="{esc(q_url)}" target="_blank" rel="noopener">GenRank 질문 원문 →</a> <span class="src">출처: GenRank.com · 측정 주 {esc(ex.get('week') or week)}</span></p>
   </section>"""
 
 
@@ -440,18 +451,116 @@ def _fineprint_html(week: str) -> str:
   <details class="fineprint">
     <summary>\u24d8 판정 기준 및 유의사항</summary>
     <ul class="fineprint-list">
-      <li>복붙했다/안 했다를 단정하지 않는 <strong>겹침 신호</strong>예요. 도장 칸: 85 이상 의심 · 50 이상 일부 겹침 · 그 아래 자연 추천.</li>
-      <li>순열 복붙 지수는 붙여넣은 문장의 브랜드가 GenRank.com AI 추천 순위와 <strong>같은 순서로</strong> 얼마나 겹치는지 계산한 추정 지표예요(공식 GenRank 점수 아님).</li>
-      <li>표면 지문은 6개 AI를 나란히 비교하는 표가 아니라, 이 브랜드가 가장 자주 언급된 AI 답변 표면 <strong>하나만</strong> 적은 거예요.</li>
-      <li>경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다.</li>
-      <li>GenRank.com 순위는 AI 답변에서 이름이 오른 정도를 잰 것으로 제품 품질·판매 순위가 아닙니다. 출처: GenRank.com · 측정 주 {esc(week)}.</li>
+      <li>복붙했다/안 했다를 단정하지 않는 <strong>겹침 신호</strong>예요. 원산지 도장은 지문 일치 신호(확정/유력/참고)이며 복붙 판정이 아닙니다.</li>
+      <li>겹침 배수 = 문장이 지목한 브랜드(최대 3)와 가장 가까운 카테고리 TOP3의 <strong>Jaccard 겹침률 A</strong> ÷ 그 질문의 6표면 TOP3 Jaccard 평균 <strong>실측 기준선 B</strong>. 질문을 특정할 수 없으면 전체(100질문) 기준선과 비교합니다.</li>
+      <li>표면 지문은 6개 AI를 나란히 비교하는 표가 아니라, 붙여넣은 문장 1건의 원산지를 추정하는 3단 지문(하드 → 복합 양식 → 단일 표면 독점 브랜드)이고 표면 <strong>하나만</strong> 적습니다.</li>
+      <li>참고 순열 복붙 지수(0~100, 추정)는 도장 칸 85 이상 AI 복붙 의심 · 50 이상 일부 겹침 · 그 아래 자연 추천으로, 주인공에서 내린 보조 참고 지표예요(공식 GenRank 점수 아님). 경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다.</li>
+      <li>GenRank.com 순위는 AI 답변에서 이름이 오른 정도를 잰 것으로 제품 품질·판매 순위가 아닙니다. 측정 주 {esc(week)} 공개 API 응답에서 코드로 계산했습니다. 출처: GenRank.com.</li>
     </ul>
   </details>"""
 
 
+def _origin_stamp_class(origin: dict) -> str:
+    return {"hard": "stamp-origin-hard", "complex": "stamp-origin-complex",
+            "exclusive": "stamp-origin-exclusive"}.get((origin or {}).get("tier"), "stamp-none")
+
+
+def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
+    """v3 첫 폴드: 원산지 도장 + 기준선 배수 판정 1줄 + AI 맹점 1줄 + 전표 근거 3행 + 행동 1줄."""
+    stamp = res.get("stamp") or {}
+    verdict = res.get("verdict") or {}
+    origin = res.get("origin") or {}
+    blind = res.get("blindspot") or {}
+    corpus = res.get("corpus") or {}
+    echo = res.get("echo", 0)
+    o_label = origin.get("stamp_label") or "지문 미검출"
+    o_surface = origin.get("stamp_surface") or ""
+    if verdict.get("available") and verdict.get("mult") is not None:
+        v_line = f"실측 평균 대비 {verdict['mult']:g}배 겹침"
+    elif verdict.get("available"):
+        v_line = "실측 기준선 대비 겹침 산출 불가"
+    else:
+        v_line = "매칭 브랜드 없음"
+    if verdict.get("available"):
+        v_sub = f"이 문장 {pct_round(verdict.get('a'))} · 실측 기준선 {pct_round(verdict.get('b'))}"
+        if verdict.get("question_text"):
+            v_sub += f" · ‘{verdict['question_text']}’ 기준"
+        else:
+            v_sub += " · 질문 특정 없이 전체 기준선 대비"
+    else:
+        v_sub = "카테고리 TOP3와 겹치는 브랜드가 없어 기준선 대조를 생략했습니다."
+    surface_html = f'<span class="stamp-sub">{esc(o_surface)}</span>' if o_surface else ""
+    blind_line = (blind or {}).get("line") or ""
+    blind_html = f'<p class="blindspot-line" role="note">{esc(blind_line)}</p>' if blind_line else ""
+    if origin.get("available") and origin.get("evidence"):
+        o_val = f"{origin.get('confidence')} · {origin['evidence'][0]}"
+    else:
+        o_val = "지문 미검출 — 실측 기준선 대조만"
+    qs = verdict.get("q_stats") or {}
+    if verdict.get("question_matched"):
+        try:
+            hist = json.loads(qs.get("top1_vote_hist") or "{}")
+        except (TypeError, ValueError):
+            hist = {}
+        distinct = next(iter(hist.keys()), None)
+        if distinct == "1":
+            agree_txt = "이 질문 6표면 1위 모두 일치"
+        elif distinct:
+            agree_txt = f"이 질문 {distinct}개 표면이 서로 다른 1위"
+        else:
+            agree_txt = "이 질문 1위 기록 없음"
+        if qs.get("cit_zero"):
+            cit_txt = "공통 인용 도메인 0개"
+        else:
+            cit_txt = f"공통 인용 도메인 {qs.get('cit_intersection', 0)}개"
+        c_val = f"{agree_txt} · {cit_txt}"
+    else:
+        c_val = (f"전체 6표면 1위 완전 합의 {pct_round(verdict.get('top1_unanimous_rate', corpus.get('top1_unanimous_rate')))}"
+                 f" · 공통 인용 도메인 0개 질문 {verdict.get('cit_zero_questions', corpus.get('cit_zero_questions'))}"
+                 f"/{verdict.get('cit_questions', corpus.get('cit_questions'))}")
+    brands = res.get("brands") or []
+    moved = sum(1 for b in brands if (b.get("movement") or {}).get("flip") or (b.get("movement") or {}).get("shift"))
+    s_val = (f"적출 브랜드 {moved}/{len(brands)}곳 이번 주 순위 변동"
+             f" · 인용 제목 리스트클 {pct_round(corpus.get('listcle_share'))}")
+    ledger = f"""
+  <section class="block ledger-block" aria-label="감정 근거 3행">
+    <ul class="ledger">
+      <li><span class="ledger-k">지문 근거</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(o_val)}</span></li>
+      <li><span class="ledger-k">합의 실측</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(c_val)}</span></li>
+      <li><span class="ledger-k">유통기한</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(s_val)}</span></li>
+    </ul>
+  </section>"""
+    payload = sleuth_mod.vault_payload({**res, "id": receipt_id})
+    vault_json = esc(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    verdict_slug = verdict.get("question_slug")
+    q_links = (f'<p class="verdict-links"><a href="/question/{esc(verdict_slug)}">질문 실측 기준선 →</a> '
+               f'{_ext(genrank_question_url(verdict_slug), "GenRank.com 질문 ↗")}</p>') if verdict_slug else ""
+    actions = f"""
+  <div class="fold-actions" role="group" aria-label="바로 할 일">
+    <button type="button" class="btn btn-primary btn-sm" data-vault-save data-vault="{vault_json}" data-toast="검거함에 보관했습니다 — 첫 화면 내 검거함에서 다시 볼 수 있어요">검거함 저장 · 일요일 재검거</button>
+    <button type="button" class="btn btn-sm" data-copy="ask-{esc(uid)}" data-toast="되묻기 질문 3줄을 복사했습니다">되묻기 3줄 복사</button>
+  </div>"""
+    return f"""
+  <div class="stamp-row origin-row">
+    <div class="stamp origin-stamp {_origin_stamp_class(origin)}" role="img" aria-label="원산지 판정 도장: {esc(o_label)} {esc(o_surface)}">
+      <span class="stamp-label">{esc(o_label)}</span>
+      {surface_html}
+    </div>
+    <div class="verdict-col">
+      <p class="verdict-line"><strong>{esc(v_line)}</strong></p>
+      <p class="verdict-sub mono">{esc(v_sub)}</p>
+      {q_links}
+      <p class="stamp-summary"><span class="mono">참고 순열 복붙 지수 {echo}/100 · {esc(stamp.get('label'))}</span></p>
+    </div>
+  </div>
+  {blind_html}
+  {ledger}
+  {actions}"""
+
+
 def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample: bool = False,
                  sample: dict | None = None, show_open_link: bool = True) -> str:
-    """검거 영수증 한 장. res 는 sleuth.analyze() 결과."""
+    """검거 영수증 한 장 (v3: 원산지 포렌식 전표). res 는 sleuth.analyze() 결과."""
     rid = res.get("id") or ""
     short = rid[:8] if rid else "sample"
     stamp = res["stamp"]
@@ -459,8 +568,8 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
         return f"""
 <article class="receipt receipt-empty" id="{esc(uid)}" aria-label="검거 영수증 — 매칭 0건">
   <header class="receipt-top">
-    <p class="receipt-brand">복붙 감별소 <span>검거 영수증</span></p>
-    <p class="receipt-meta mono">NO. {esc(short)} · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    <p class="receipt-brand">복붙 감별소 <span>원산지 감정 전표</span></p>
+    <p class="receipt-meta mono">NO. {esc(short)} · 감정 전표 #0847 · 측정 주 {esc(week)} · 출처: GenRank.com</p>
   </header>
   <hr class="dash">
   <section class="receipt-quote">
@@ -470,66 +579,56 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
   {empty_match_block(uid + "-empty")}
 </article>"""
 
-    fp = res["fingerprint"]
-    fp_q = ""
-    if fp.get("question_line"):
-        fp_q = f'<p class="fingerprint-q">{esc(fp["question_line"])}'
-        if fp.get("question_slug"):
-            fp_q += (f' <a href="/question/{esc(fp["question_slug"])}">질문 기록 →</a> '
-                     f'{_ext(genrank_question_url(fp["question_slug"]), "GenRank.com 질문 ↗")}')
-        fp_q += "</p>"
+    origin = res.get("origin") or {}
+    corpus = res.get("corpus") or {}
+    n_resp = corpus.get("n_responses") or 0
     sample_note = ""
     if is_sample and sample:
         sample_note = (f'<p class="sample-note">샘플 {sample["n"]} · {esc(sample["label"])} — '
                        f'<a href="/sample/{sample["n"]}">이 샘플만 따로 열기 →</a></p>')
-    best_cat = res["categories"][0] if res["categories"] else None
-    echo_summary = f'<span class="mono">순열 복붙 지수 {res["echo"]}/100</span>'
-    if best_cat:
-        echo_summary += (f' · {esc(best_cat["name"])} TOP{len(best_cat["ranked"])} '
-                         f'<span class="nowrap">같은 순서 <strong class="mono">{best_cat["lis"]}/{best_cat["n"]}</strong> 일치</span>')
+    qid = f"quote-expand-{uid}"
     return f"""
-<article class="receipt" id="{esc(uid)}" aria-label="검거 영수증 — {esc(stamp['label'])} {stamp['score']}%">
+<article class="receipt" id="{esc(uid)}" aria-label="원산지 감정 전표 — {esc(origin.get('stamp_label') or stamp['label'])}">
   <div class="receipt-tear" aria-hidden="true"></div>
   <header class="receipt-top">
-    <p class="receipt-brand">복붙 감별소 <span>검거 영수증</span></p>
-    <p class="receipt-meta mono">NO. {esc(short)} · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    <p class="receipt-brand">복붙 감별소 <span>원산지 감정 전표</span></p>
+    <p class="receipt-meta mono">NO. {esc(short)} · 감정 전표 #0847 · {n_resp}응답 기준 · 측정 주 {esc(week)} · 출처: GenRank.com</p>
     {sample_note}
   </header>
   <hr class="dash">
   <section class="receipt-quote" aria-label="붙여넣은 문장">
     <p class="receipt-label">붙여넣은 문장 <span class="label-sub">형광펜 = GenRank.com 순위에 기록된 브랜드</span></p>
-    <p class="quote-text">{highlight(res["text"], res["matches"])}</p>
+    <input type="checkbox" id="{esc(qid)}" class="quote-toggle" hidden>
+    <p class="quote-text quote-clamp">{highlight(res["text"], res["matches"])}</p>
+    <label class="quote-expand" for="{esc(qid)}" data-open="전체 보기" data-close="접기"></label>
     <p class="quote-count mono">적출 브랜드 {res["matched_count"]}곳 · 형광펜 {len(res["matches"])}곳</p>
   </section>
-  <div class="stamp-row">
-    <div class="stamp {esc(stamp['css'])}" role="img" aria-label="판정 도장: {esc(stamp['label'])} {stamp['score']}%">
-      <span class="stamp-label">{esc(stamp['label'])}</span>
-      <span class="stamp-score">{stamp['score']}<small>%</small></span>
-    </div>
-    <p class="stamp-summary">{echo_summary}</p>
-  </div>
+  {_v3_top_block(res, week=week, receipt_id=rid, uid=uid)}
+  <hr class="dash">
+  {_ai_excerpt_html(res, week)}
+  <hr class="dash">
+  <section class="block" aria-label="적출 브랜드">
+    <h3 class="block-title">적출 브랜드 {res["matched_count"]}곳</h3>
+    {_brand_lines(res, week)}
+  </section>
   <hr class="dash">
   <section class="block" aria-label="순위 대조 근거">
     <h3 class="block-title">순위 대조 근거</h3>
     {_evidence_lines(res, week)}
   </section>
   <hr class="dash">
-  <section class="block" aria-label="표면 지문 1줄">
-    <h3 class="block-title">표면 지문 1줄</h3>
-    <p class="fingerprint">{esc(fp["line"])}</p>
-    {fp_q}
+  <section class="block" aria-label="원산지 표면 지문 1줄">
+    <h3 class="block-title">원산지 표면 지문 1줄</h3>
+    <p class="fingerprint">{esc(origin.get("line") or "")}</p>
+    <ul class="origin-evidence">{''.join(f'<li>{esc(e)}</li>' for e in (origin.get("evidence") or []))}</ul>
+    <p class="block-note">지문 일치는 원산지 추정 신호이며 복붙 여부를 판정하지 않습니다. 지문은 표면 하나만 적고, 6개 AI 비교표가 아닙니다.</p>
+    <p class="match-links"><a href="/baseline">이번 주 감별 기준선 전표 →</a> <span class="src">출처: GenRank.com · 측정 주 {esc(week)}</span></p>
   </section>
   <hr class="dash">
   <section class="block" aria-label="경보 배지">
     <h3 class="block-title">경보 배지</h3>
     {_badges_html(res, week)}
   </section>
-  <hr class="dash">
-  <section class="block" aria-label="적출 브랜드">
-    <h3 class="block-title">적출 브랜드 {res["matched_count"]}곳</h3>
-    {_brand_lines(res, week)}
-  </section>
-  {_ai_excerpt_html(res, week)}
   <hr class="dash">
   {_actions_html(res, week=week, receipt_url=receipt_url, receipt_id=rid, uid=uid, show_open=show_open_link)}
   {_fineprint_html(week)}
@@ -560,21 +659,35 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
   <a class="mode-tab" href="/" aria-current="page">문장 1개</a>
   <a class="mode-tab" href="/chat" title="카톡 대화방 .txt 통째 검거 · 로컬 0B" aria-label="카톡 대화방 .txt 통째 검거 · 로컬 0B">카톡 .txt · 로컬 0B</a>
 </nav>"""
+    _f0 = index.findings or {}
     vault_html = f"""
 <section class="vault" id="vault" hidden aria-label="내 검거함" data-week="{esc(week)}" data-next-week="{esc(nri['next_week'])}" data-next-week-ko="{esc(nri['next_week_ko'])}">
   <div class="vault-head">
     <h2 class="vault-title">내 검거함</h2>
     <p class="vault-meta mono" id="vault-meta">저장 <span id="vault-count">0</span>건 · 다음 측정 주 {esc(nri['next_week_at'])} · {esc(nri['dday'])}</p>
   </div>
+  <p class="vault-recheck mono" id="vault-recheck" hidden></p>
+  <p class="vault-copy">추적 {_f0.get('weekly_categories')}개 카테고리 TOP10의 {pct_round(_f0.get('weekly_movement_rate'))}가 1주 만에 순위가 바뀝니다({_f0.get('weekly_moved')}/{_f0.get('weekly_rows')}) · 1위 교체 {_f0.get('weekly_top1_flips')}/{_f0.get('weekly_categories')} 카테고리. 저장한 추천은 다음 주에 자동 재대조됩니다.</p>
   <p class="vault-empty" id="vault-empty">아직 없음 — 영수증에서 [검거함에 보관]을 누르면 여기에 쌓입니다. (이 기기의 브라우저에만 저장 · 서버 전송 0)</p>
   <ul class="vault-list" id="vault-list"></ul>
   <noscript><p class="vault-empty">내 검거함은 브라우저 저장소(localStorage)를 쓰므로 JavaScript가 필요합니다.</p></noscript>
 </section>"""
+    f = index.findings or {}
+    baseline_teaser = f"""
+<section class="block baseline-teaser" id="baseline-teaser" aria-labelledby="baseline-h">
+  <h2 id="baseline-h" class="block-title">이번 주 감별 기준선 · 핵심 3줄</h2>
+  <ul class="ledger">
+    <li><span class="ledger-k">① 6표면 1위 완전 합의</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{pct_round(f.get('top1_unanimous_rate'))} ({f.get('top1_unanimous_count')}/{f.get('n_questions')}) · 4곳 이상 합의조차 없는 질문 {pct_round(f.get('no_majority_rate'))}</span></li>
+    <li><span class="ledger-k">② 6표면 공통 인용 도메인</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">0개 질문 {f.get('cit_zero_questions')}/{f.get('cit_questions')} · 질문당 인용 도메인 합집합 평균 {f.get('cit_union_mean', 0):g}개</span></li>
+    <li><span class="ledger-k">③ 1주 만에 순위 변동</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">TOP10 {pct_round(f.get('weekly_movement_rate'))} · 1위 교체 {f.get('weekly_top1_flips')}/{f.get('weekly_categories')} 카테고리</span></li>
+  </ul>
+  <p class="baseline-link"><a href="/baseline">감별 기준선 전표 전체 보기 →</a> <span class="src">출처: GenRank.com · 측정 주 {esc(week)} · {f.get('n_questions')}질문 {f.get('n_responses')}응답</span></p>
+</section>"""
     return f"""
 <section class="hook">
-  <p class="hook-kicker mono">AI 추천 복붙 감별 · 문장 포렌식 영수증</p>
-  <h1 class="hook-title">친구가 카톡으로 보낸 그 추천, <span class="mark">AI 복붙임?</span></h1>
-  <p class="hook-sub">추천 문장이나 카톡 대화를 넣으면 GenRank.com AI 추천 순위와 대조해 감열지 <strong>검거 영수증</strong>을 찍어드립니다.</p>
+  <p class="hook-kicker mono">6개 AI 실측 기준선 · 문장 원산지 포렌식</p>
+  <h1 class="hook-title">친구가 카톡으로 보낸 그 추천, <span class="mark">어느 AI가 쓴 문장일까?</span></h1>
+  <p class="hook-sub">6개 AI 실제 답변 실측 기준선과 표면 지문으로 원산지·출처 성격·AI 맹점을 감정해 감열지 <strong>영수증</strong>으로 찍어드립니다. 출처: GenRank.com · 측정 주 {esc(week)}.</p>
 </section>
 
 {mode_tabs}
@@ -604,14 +717,16 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
   {''.join(receipts)}
 </div>
 
+{baseline_teaser}
+
 <section class="how" id="how" aria-labelledby="how-h">
   <h2 id="how-h">검거 영수증은 이렇게 나옵니다</h2>
   <ol class="how-list">
-    <li><strong>브랜드 적출 &amp; 형광펜</strong> — 붙여넣은 문장에서 GenRank.com AI 추천 순위(카테고리 561개 TOP3 + 추적 10개 카테고리 TOP10)에 기록된 브랜드 이름을 찾습니다. 아이피타임↔ipTIME, 페가수스 41↔나이키 페가수스 41, 피그마↔Figma 같은 한/영 표기는 별칭으로 이어 줍니다.</li>
-    <li><strong>순열 복붙 지수 (0~100)</strong> — 같은 카테고리 브랜드가 GenRank.com 순위와 <strong>같은 순서로</strong> 몇 곳이나 나왔는지로 계산합니다. 1위 30 · 2위 24 · 3위 20점, 같은 순서 +24, 3곳 이상 나열 +8, 1·2위 초박빙(점수 차 &lt;1%) +10, 함께 언급 상위 쌍 +6. <strong>이 서비스의 추정 지표이며 공식 GenRank.com 점수가 아닙니다.</strong></li>
-    <li><strong>표면 지문 1줄 · 경보 배지</strong> — 6개 AI 표면 언급 기록(overview)이 있는 브랜드는 가장 자주 언급된 표면 하나만 적습니다. 경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다.</li>
-    <li><strong>바로 할 일</strong> — ① 되묻기 질문 3줄 복사(카톡 답장용) ② 검거 영수증 링크·이미지(1200×630) 공유 ③ 동시 언급·대안 브랜드 열기 ④ 검거함에 보관(localStorage, 무로그인) · 매주 일요일 재검거 알림(.ics) ⑤ 후속 답장 대조 메모(GenRank 동시언급 1위 기록).</li>
-    <li><strong>카톡 단톡방 .txt 통째 검거 (/chat)</strong> — 대화방 내보내기 파일을 브라우저 안에서만 읽어(서버 전송 0B) 화자별 '순위 그대로 나열' · 질문→답장 2분 내 장문 · 링크 패턴 · 최다 언급 브랜드 TOP3를 영수증으로 찍습니다.</li>
+    <li><strong>원산지 포렌식 — 도장·판정 1줄</strong> — 붙여넣은 문장의 브랜드가 GenRank.com AI 추천 순위와 겹치는 정도(이 문장 A%)를 그 질문의 실측 기준선(6표면 TOP3 Jaccard 평균 B%)과 비교해 <strong>배수</strong>로 보여주고, 3단 표면 지문(하드 → 복합 양식 → 단일 표면 독점 브랜드)으로 원산지를 확정/유력/참고 등급으로 찍습니다. 지문 일치는 원산지 추정 신호이며 복붙 여부를 판정하지 않습니다.</li>
+    <li><strong>AI 맹점 경보 1줄</strong> — 매칭된 질문의 6표면 답변 중 단점·주의·아쉬·한계·부족을 언급한 표면 수를 실측 카운트로만 표시합니다. 없는 단점을 지어내지 않고, 0건이면 전체 평균과 함께 “내 예산·용도는 묻지 않은 추천”이라고 알려줍니다.</li>
+    <li><strong>감정 근거 3행 · 형광펜 원문</strong> — 지문 근거 / 합의 실측(1위가 서로 다른지·공통 인용 도메인 0개) / 유통기한(적출 브랜드 순위 변동·리스트클 제목 비중)을 감열지 전표 행으로 적고, 원문은 4줄로 접어 첫 폴드에 모두 들어오게 합니다.</li>
+    <li><strong>경보 배지 · 참고 순열 복붙 지수</strong> — 0~100 복붙 지수는 주인공에서 내려 참고로만 둡니다. 경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다.</li>
+    <li><strong>바로 할 일</strong> — ① 되묻기 질문 3줄 복사 ② 검거 영수증 링크·이미지(1200×630) 공유 ③ 동시 언급·대안 브랜드 열기 ④ 검거함에 보관(localStorage, 무로그인) · 매주 일요일 재검거 알림(.ics) ⑤ 후속 답장 대조 메모. /chat의 카톡 단톡방 .txt 통째 검거는 브라우저에서만 처리(서버 전송 0B)합니다.</li>
   </ol>
   <p class="hint">상태 재현: <a href="/?state=empty">빈 결과 (?state=empty)</a> · <a href="/?state=slow">느린 응답 (?state=slow)</a> · <a href="/?state=error">오류 폴백 (?state=error)</a> · <a href="/status">데이터 출처·상태</a></p>
   <p class="hint">측정 주 {esc(week)} · 출처: GenRank.com 공개 API v2 · 페이지별 데이터 원문 링크는 모든 수치 곁에 인라인으로 붙습니다.</p>
@@ -874,40 +989,163 @@ def _fingerprint_for(index, name: str) -> dict:
 
 # ---------------------------------------------------------------- question
 def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
+    """질문 1개 페이지 — 실측 기준선(1위 합의·TOP3 겹침·인용 도메인·AI 맹점) + (overview 가 있으면) 브랜드 4주 언급률."""
     hits = []
     for name, ov in index.overviews.items():
         for q in ov["questions"]:
             if q["slug"] == slug:
                 hits.append((ov, q))
                 break
-    if not hits:
+    rows = index.question_results.get(slug) or []
+    baseline = index.baselines.get(slug) or {}
+    if not hits and not rows and not baseline:
         return None
-    q0 = hits[0][1]
-    items = "".join(
-        f'<li><a href="/brand/{esc(ov["slug"])}">{esc(ov["name"])}</a> '
-        f'<span class="mono">{pct_txt(q.get("inclusion_rate_4w"))}</span> '
-        f'<span class="muted">평균 {esc(q.get("mean_rank") if q.get("mean_rank") is not None else "—")}위</span> '
-        f'{_ext(genrank_entity_url(ov["slug"]), "GenRank.com 브랜드 ↗")}</li>' for ov, q in hits
-    )
+    q_text = (hits[0][1]["text"] if hits else (rows[0].get("question_text") if rows else "")) or ""
+    if not q_text and baseline.get("question_text"):
+        q_text = baseline["question_text"]
+    if not q_text:
+        return None
+    n_surf = len(rows) or int(baseline.get("n_answers") or 0)
+    try:
+        hist = json.loads(baseline.get("top1_vote_hist_json") or "{}")
+    except (TypeError, ValueError):
+        hist = {}
+    distinct = next(iter(hist.keys()), None)
+    if distinct == "1":
+        agree = "6표면 1위 모두 일치"
+        agree_short = "1위 일치"
+    elif distinct:
+        agree = f"{distinct}개 표면이 서로 다른 1위"
+        agree_short = f"1위 {distinct}곳 분산"
+    else:
+        agree = "1위 기록 없음"
+        agree_short = "1위 기록 없음"
+    unanimous_flag = bool(baseline.get("top1_unanimous"))
+    cit_inter = int(baseline.get("cit_intersection") or 0)
+    cit_union = int(baseline.get("cit_union_size") or 0)
+    blind_k = baseline.get("blindspot_surfaces")
+    jac = baseline.get("top3_jaccard_mean") or 0.0
+    single_share = baseline.get("top3_single_surface_share") or 0.0
+    ov_section = ""
+    if hits:
+        items = "".join(
+            f'<li><a href="/brand/{esc(ov["slug"])}">{esc(ov["name"])}</a> '
+            f'<span class="mono">{pct_txt(q.get("inclusion_rate_4w"))}</span> '
+            f'<span class="muted">평균 {esc(q.get("mean_rank") if q.get("mean_rank") is not None else "—")}위</span> '
+            f'{_ext(genrank_entity_url(ov["slug"]), "GenRank.com 브랜드 ↗")}</li>' for ov, q in hits
+        )
+        ov_section = f"""
+  <section class="receipt sheet">
+    <h2 class="block-title">이 질문에서 기록된 브랜드 <span class="label-sub">최근 4주 언급률 · 브랜드 overview</span></h2>
+    <ul class="plain-list">{items}</ul>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>
+  </section>"""
+    blind_txt = ("단점·주의 언급 0/6표면" if blind_k == 0
+                 else (f"단점·주의 언급 {blind_k}표면" if blind_k is not None else "맹점 기록 없음"))
+    maj_txt = " · 4곳 이상 합의" if baseline.get("top1_majority4") else ""
     body = f"""
 <article class="page">
   <header class="page-head">
-    <p class="kicker"><span class="week-badge">질문</span> · 측정 주 {esc(week)} · 출처: GenRank.com</p>
-    <h1>“{esc(q0['text'])}”</h1>
-    <p class="lead">이 질문에 대한 최근 4주 AI 답변에서 이름이 오른 브랜드와 언급률입니다.</p>
-    <p class="match-links">{_ext(genrank_question_url(slug), "GenRank.com 질문 페이지 →")}</p>
+    <p class="kicker"><span class="week-badge">질문</span> · 측정 주 {esc(week)} · {n_surf}표면 응답 · 출처: GenRank.com</p>
+    <h1>“{esc(q_text)}”</h1>
+    <p class="lead">이 질문 1건에 대한 6표면 AI 답변 실측 기준선입니다 — {esc(agree)} · 공통 인용 도메인 {cit_inter}개 · TOP3 Jaccard 평균 {pct_round(jac)}.</p>
+    <p class="match-links">{_ext(genrank_question_url(slug), "GenRank.com 질문 페이지 →")} <a href="/baseline">감별 기준선 전표 →</a></p>
   </header>
-  <section class="receipt sheet">
-    <hr class="dash">
-    <h2 class="block-title">이 질문에서 기록된 브랜드</h2>
-    <ul class="plain-list">{items}</ul>
-    <p class="src">출처: GenRank.com · 측정 주 {esc(week)}</p>
+  <section class="receipt sheet" aria-label="질문 실측 기준선">
+    <h2 class="block-title">이 질문의 실측 기준선</h2>
+    <ul class="ledger">
+      <li><span class="ledger-k">1위 합의</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(agree)}{maj_txt}</span></li>
+      <li><span class="ledger-k">표면 TOP3 겹침</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">Jaccard 평균 {pct_round(jac)} · 단일 표면 전용 {pct_round(single_share)}</span></li>
+      <li><span class="ledger-k">인용 도메인</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">공통 {cit_inter}개 · 합집합 {cit_union}개</span></li>
+      <li><span class="ledger-k">AI 맹점</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(blind_txt)}</span></li>
+    </ul>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)} · {esc(q_text)}</p>
   </section>
-  <nav class="pager"><a href="/">← 다른 문장 검거하기</a><a href="/status">데이터 출처·상태</a></nav>
+  {ov_section}
+  <nav class="pager"><a href="/">← 다른 문장 검거하기</a><a href="/baseline">기준선 전표</a><a href="/status">데이터 출처·상태</a></nav>
 </article>"""
-    title = f"“{q0['text']}” — GenRank.com 질문별 4주 언급률 | {SITE_NAME}"
-    desc = f"GenRank.com 질문 ‘{q0['text']}’의 최근 4주 AI 답변 언급률과 평균 순위. 출처: GenRank.com."
+    short_q = q_text[:34] + ("…" if len(q_text) > 34 else "")
+    title = f"{short_q} — 6표면 {agree_short} | {SITE_NAME}"
+    desc = (f"GenRank.com 질문 ‘{q_text}’ — 6표면 AI 답변 {n_surf}개에서 {agree}, 공통 인용 도메인 {cit_inter}개, "
+            f"TOP3 Jaccard 평균 {pct_round(jac)}. 출처: GenRank.com.")
     return body, title, desc
+
+
+# ----------------------------------------------------------------- baseline
+def baseline_body(index, week: str) -> str:
+    """S4: 감별 기준선 전표 (/baseline) — 표·차트 없이 감열지 전표 행으로만. 모든 수치는 findings_snapshot 에서."""
+    f = index.findings or {}
+    ex = f.get("examples") or {}
+
+    def qlink(slug, label="질문 기준선 →"):
+        if not slug:
+            return ""
+        return (f'<a href="/question/{esc(slug)}">{label}</a> '
+                f'{_ext(genrank_question_url(slug), "GenRank.com 질문 ↗")}')
+
+    cat_key = ex.get("category_key")
+    cat_link = f'<a href="/category/{esc(cat_key)}">카테고리 →</a> ' if cat_key else ""
+    cat_ext = _ext(genrank_category_url(cat_key), "GenRank.com 카테고리 ↗") if cat_key else ""
+    ex_exc = ex.get("exclusive") or {}
+    exc_link = qlink(ex_exc.get("question"))
+    rates = f.get("blindspot_rates") or {}
+    def tr(term):
+        return pct_round((rates.get(term) or {}).get("rate", 0.0))
+    rows = [
+        ("① 6표면 1위 완전 합의",
+         f"{pct_round(f.get('top1_unanimous_rate'))} ({f.get('top1_unanimous_count')}/{f.get('n_questions')})"
+         f" · 4곳 이상 합의조차 없는 질문 {pct_round(f.get('no_majority_rate'))} ({f.get('no_majority_count')})",
+         qlink(ex.get("unanimous_question"))),
+        ("② 6표면 공통 인용 도메인",
+         f"0개인 질문 {f.get('cit_zero_questions')}/{f.get('cit_questions')} ({pct_round(f.get('cit_zero_rate'))})"
+         f" · 질문당 인용 도메인 합집합 평균 {f.get('cit_union_mean', 0):g}개",
+         qlink(ex.get("cit_zero_question"))),
+        ("③ 한 표면에만 오른 TOP3 브랜드",
+         f"{pct_round(f.get('top3_single_surface_share'))} ({f.get('top3_single_count')}/{f.get('top3_slots')})"
+         f" · 완전 응답 질문 {f.get('top3_complete_questions')}개 기준 · TOP3 Jaccard 평균 {pct_round(f.get('top3_jaccard_mean'))}",
+         exc_link),
+        ("④ 인용 URL 제목 중 리스트클",
+         f"{pct_round(f.get('listcle_share'))} ({f.get('listcle_count')}/{f.get('listcle_total')})"
+         " — best·top·추천·순위·비교가 들어간 제목",
+         cat_link + cat_ext),
+        ("⑤ 도메인 점유 · 전 카테고리 등장",
+         f"상위 10개 도메인 점유 {pct_round(f.get('top10_domain_share'))} (도메인 {f.get('domain_count')}개)"
+         f" · {', '.join(f.get('all_categories_domains') or []) or '—'} — {f.get('n_categories')}개 카테고리 전부",
+         '<a href="/status">데이터 출처·상태 →</a>'),
+        ("⑥ 단점·주의 언급 답변",
+         f"단점·주의·아쉬·한계·부족 합계 {pct_round(f.get('blindspot_any_rate'))} ({f.get('n_responses')}답변)"
+         f" · 단점 {tr('단점')} · 주의 {tr('주의')}"
+         f" · 단점 언급 0/6표면 맹점 질문 {f.get('blindspot_zero_questions')}/{f.get('n_questions')} ({pct_round(f.get('blindspot_zero_rate'))})",
+         qlink(ex.get("blindspot_zero_question"))),
+        ("⑦ 전주 대비 TOP10 순위 변동",
+         f"{pct_round(f.get('weekly_movement_rate'))} ({f.get('weekly_moved')}/{f.get('weekly_rows')})"
+         f" · 1위 교체 {f.get('weekly_top1_flips')}/{f.get('weekly_categories')} 카테고리 (측정 주 {f.get('weekly_week')})",
+         cat_link + cat_ext),
+    ]
+    row_html = "".join(
+        f'<li><span class="ledger-k">{esc(k)}</span><span class="ledger-dots" aria-hidden="true"></span>'
+        f'<span class="ledger-v">{esc(v)}</span>'
+        + (f' <span class="ledger-src">{lk}</span>' if lk else "") + '</li>'
+        for k, v, lk in rows)
+    return f"""
+<article class="page">
+  <header class="page-head">
+    <p class="kicker"><span class="week-badge">감별 기준선 전표</span> · 측정 주 {esc(week)} · {f.get('n_questions')}질문 {f.get('n_responses')}응답 · 출처: GenRank.com</p>
+    <h1>이번 주 감별 기준선 전표</h1>
+    <p class="lead">감열지 전표 행으로만 적었습니다(표·차트 없음). 모든 수치는 GenRank.com 공개 API v2 응답(측정 주 {esc(week)})에서 코드로 계산했고, 영수증의 <strong>실측 평균 대비 겹침 배수</strong> 판정과 홈 핵심 3줄이 이 전표를 읽습니다.</p>
+  </header>
+  <section class="receipt sheet" aria-label="감별 기준선 전표">
+    <header class="receipt-top">
+      <p class="receipt-brand">복붙 감별소 <span>감별 기준선 전표</span></p>
+      <p class="receipt-meta mono">NO. BASELINE · {f.get('n_questions')}질문 · {f.get('n_responses')}응답 · {f.get('n_categories')}카테고리 · 측정 주 {esc(week)} · 출처: GenRank.com</p>
+    </header>
+    <hr class="dash">
+    <ul class="ledger baseline-rows">{row_html}</ul>
+    <hr class="dash">
+    <p class="block-note">산식: 1위 합의 = 질문별 6표면 1위 엔티티가 모두 같은지. TOP3 단일 표면 전용 = 완전 응답 질문({f.get('top3_complete_questions')}개)의 서로 다른 TOP3 이름 중 단 한 표면에서만 오른 비율. TOP3 Jaccard 평균 = 같은 질문 6표면 TOP3 집합 사이의 Jaccard 평균. 공통 인용 도메인 = 질문별 표면 인용 도메인 집합의 교집합. 단점·주의 = 응답 원문에 단점·주의·아쉬·한계·부족 중 하나가 있는 답변 비율.</p>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)} · <a href="/">← 검거소</a> · <a href="/status">데이터 출처·상태</a></p>
+  </section>
+</article>"""
 
 
 # ------------------------------------------------------------------ status
@@ -939,12 +1177,14 @@ def status_body(index, conn, week: str, state: str = "") -> str:
       <li>카테고리 {n_cats}개 중 AI 추천 순위 보유 {n_ranked}개 (TOP3 카탈로그 + 추적 10개 카테고리 TOP10 {n_rank_rows}행)</li>
       <li>고유 브랜드 {n_brands}개 · 이번 주 1위 변동 {n_flips}건 · 브랜드 overview {n_ov}개(질문별 6개 AI 표면 언급·함께 언급·4주 추이)</li>
       <li>실제 AI 답변 원문 저장 {len(index.question_results)}개 질문 · 카테고리 인용 도메인 {len(index.category_citation_domains)}개 카테고리 (수집분이 없으면 영수증에서 해당 블록을 생략합니다)</li>
+      <li>v3 실측 기준선 스냅샷: {index.findings.get('n_questions')}질문 · {index.findings.get('n_responses')}답변 · 완전 응답 {index.findings.get('n_complete')}질문 · 카테고리 {index.findings.get('n_categories')}개 · 표면 {index.findings.get('n_models')}개 (findings_snapshot 사전집계, 요청 시 계산 0)</li>
       <li>측정 실행: {run_items or "기록 없음"}</li>
     </ul>
     <hr class="dash">
     <h2 class="block-title">주간 자동 갱신</h2>
     <p class="block-note">매주 일요일 02:00 KST(<span class="mono">cron: '0 17 * * 6'</span> UTC 토요일 17:00)에 GitHub Actions <span class="mono">.github/workflows/weekly-refresh.yml</span>이 <span class="mono">collector/collect.py</span> → <span class="mono">scripts/build_public_seed.py</span> → <span class="mono">scripts/build_brand_dict.py</span> → 커밋·푸시 → Render 자동 배포를 실행합니다. 키는 GitHub Secret <span class="mono">GENRANK_API_KEY</span>에만 있습니다.</p>
     <p class="refresh-line mono">측정 주 {esc(week)} · 다음 자동 갱신 {esc(nri['refresh_at'])} ({esc(nri['dday'])}) · 다음 측정 주 {esc(nri['next_week_at'])}</p>
+    <p class="block-note">실행 이력: <a href="https://github.com/deviance4/copypaste-sleuth/blob/main/docs/refresh-log.md" target="_blank" rel="noopener">docs/refresh-log.md ↗</a> · <a href="/baseline">이번 주 감별 기준선 전표 →</a></p>
     <hr class="dash">
     <h2 class="block-title">실제로 쓴 GenRank.com API v2 경로</h2>
     <ul class="plain-list mono">
@@ -954,7 +1194,9 @@ def status_body(index, conn, week: str, state: str = "") -> str:
       <li>GET /api/v2/entities/{'{id}'}/overview?language=ko — 질문별 4주 언급률·6개 AI 표면·함께 언급·4주 추이</li>
       <li>GET /api/v2/categories/{'{key}'}/questions?language=ko&amp;limit=20 — S4 대표 질문 후보</li>
       <li>GET /api/v2/questions/results?slugs=…&amp;language=ko — S4 실제 AI 답변 원문·인용 출처 (반환 질문 수만큼 한도 차감)</li>
-      <li>GET /api/v2/categories/{'{key}'}/citations?language=ko&amp;limit=20&amp;urls=3 — 카테고리별 인용 도메인</li>
+      <li>GET /api/v2/categories/{'{key}'}/citations?language=ko&amp;limit=50&amp;urls=3 — 카테고리별 인용 도메인·표면별 by_model</li>
+      <li>GET /api/v2/sources?language=ko&amp;limit=100 — 인덱스 전체 인용 도메인 통계 (내부 집계 전용)</li>
+      <li>GET /api/v2/models?language=ko — 패널 가중치 (설명용, 비교표 비노출)</li>
     </ul>
     <p class="block-note">API 키는 수집기 환경변수 <span class="mono">GENRANK_API_KEY</span>로만 주입하며 저장소·시드·화면·로그에 남기지 않습니다. 공개 시드 <span class="mono">seed/flips.seed.json</span>에는 공개 응답 테이블만 들어갑니다.</p>
     <hr class="dash">

@@ -23,8 +23,11 @@ import json
 import re
 import sqlite3
 import zlib
+from collections import Counter
 from datetime import date, timedelta
 from typing import Any
+
+from common import findings as findings_mod
 
 # ------------------------------------------------------------------ constants
 MAX_TEXT_LEN = 600
@@ -287,12 +290,25 @@ class Index:
                 "categories": payload.get("categories") or [],
                 "score_summary": ent.get("score_summary") or {},
             }
-        # S4: 질문별 실제 AI 답변 원문 + 인용 출처 (question_results) · 카테고리 인용 도메인
+        # v3: 실측 기준선·표면 지문·맹점 집계 (사전집계 테이블에서 읽고, 없으면 원문에서 즉석 계산)
+        self.findings: dict[str, Any] = findings_mod.load_snapshot(conn, self.week)
+        self.baselines: dict[str, dict[str, Any]] = findings_mod.load_baselines(conn, self.week)
+        self.exclusive_by_question: dict[str, list[dict[str, Any]]] = {}
+        try:
+            for r in conn.execute("SELECT question_slug, entity_name, surfaces_seen, only_surface, rank_pos "
+                                  "FROM exclusive_brands WHERE week_start = ?", (self.week,)).fetchall():
+                self.exclusive_by_question.setdefault(r["question_slug"], []).append({
+                    "entity_name": r["entity_name"], "surfaces_seen": r["surfaces_seen"],
+                    "only_surface": r["only_surface"], "rank_pos": r["rank_pos"]})
+        except sqlite3.OperationalError:
+            pass
+        # S4: 질문별 실제 AI 답변 원문 + 인용 출처 (question_results) — 최신 측정 주만 (이전 주 혼합 금지)
         self.question_results: dict[str, list[dict[str, Any]]] = {}
         try:
             qrows = conn.execute(
                 "SELECT slug, question_text, week_start, model_id, model_name, response_text, "
-                "entities_json, citations_json FROM question_results ORDER BY slug, model_id").fetchall()
+                "entities_json, citations_json FROM question_results WHERE week_start = ? "
+                "ORDER BY slug, model_id", (self.week,)).fetchall()
         except sqlite3.OperationalError:
             qrows = []
         for r in qrows:
@@ -471,6 +487,191 @@ def _stamp(echo: int, matched: int) -> dict[str, Any]:
 def _question_keywords(text: str) -> set[str]:
     words = set(re.findall(r"[가-힣]{2,}|[A-Za-z]{3,}", (text or "").lower()))
     return {w for w in words if w not in QUESTION_STOP}
+
+
+# ------------------------------------------------ v3: provenance forensics helpers
+def _best_question(index: "Index", res: dict[str, Any]) -> dict[str, Any] | None:
+    """가장 잘 맞는 GenRank 질문 1개 (질문 키워드 겹침×2 + 응답 엔티티에 적출 브랜드 등장)."""
+    rows_by_slug = index.question_results
+    if not rows_by_slug:
+        return None
+    matched = [b for b in (res.get("brand_names") or []) if b]
+    low = (res.get("text") or "").lower()
+    mset = set(matched)
+    best: tuple | None = None
+    for slug, rows in rows_by_slug.items():
+        if not rows:
+            continue
+        q_text = rows[0].get("question_text") or ""
+        overlap = [k for k in sorted(_question_keywords(q_text)) if k in low]
+        ent_hits = sorted({e for r in rows for e in r["entities"] if e in mset})
+        if not overlap and not ent_hits:
+            continue
+        q_score = len(overlap) * 2 + len(ent_hits)
+        key = (-q_score, slug)
+        if best is None or key < best[0]:
+            best = (key, {"slug": slug, "text": q_text, "score": q_score,
+                          "overlap": overlap, "entity_hits": ent_hits})
+    if best is None:
+        return None
+    out = best[1]
+    out["baseline"] = index.baselines.get(out["slug"])
+    return out
+
+
+def baseline_verdict(index: "Index", res: dict[str, Any]) -> dict[str, Any]:
+    """실측 기준선 대비 겹침 배수 판정 — A(문장↔카테고리 TOP3 Jaccard) ÷ B(질문별 6표면 TOP3 Jaccard 평균)."""
+    cats = res.get("categories") or []
+    if not cats:
+        return {"available": False}
+    best = cats[0]
+    matched = [p["brand"] for p in best["pairs"][:3]]
+    top3 = [r["name"] for r in best["top3"]]
+    inter = set(matched) & set(top3)
+    union = set(matched) | set(top3)
+    a = (len(inter) / len(union)) if union else 0.0
+    qmatch = _best_question(index, res)
+    row = (qmatch["baseline"] if qmatch else None) or index.baselines.get("__all__") or {}
+    b = float(row.get("top3_jaccard_mean") or 0.0)
+    if b <= 0:
+        b = float((index.findings or {}).get("top3_jaccard_mean") or 0.0)
+    mult = (a / b) if b > 0 else None
+    f = index.findings or {}
+    q_stats = {
+        "top1_unanimous": bool(row.get("top1_unanimous")),
+        "top1_vote_hist": row.get("top1_vote_hist_json") or "{}",
+        "cit_zero": bool(row.get("cit_zero")),
+        "cit_intersection": row.get("cit_intersection") or 0,
+        "cit_union_size": row.get("cit_union_size") or 0,
+        "blindspot_surfaces": row.get("blindspot_surfaces"),
+        "blindspot_zero": bool(row.get("blindspot_zero")),
+    }
+    return {"available": True, "category_key": best["key"], "category_name": best["name"],
+            "matched": matched, "top3": top3, "a": round(a, 4), "b": round(b, 4),
+            "mult": round(mult, 2) if mult is not None else None, "baseline": row,
+            "question": qmatch, "question_matched": bool(qmatch),
+            "question_slug": qmatch["slug"] if qmatch else None,
+            "question_text": qmatch["text"] if qmatch else None,
+            "question_score": qmatch["score"] if qmatch else 0,
+            "q_stats": q_stats,
+            "top1_unanimous_rate": f.get("top1_unanimous_rate", 0.0),
+            "no_majority_rate": f.get("no_majority_rate", 0.0),
+            "cit_zero_questions": f.get("cit_zero_questions"),
+            "cit_questions": f.get("cit_questions"),
+            "cit_union_mean": f.get("cit_union_mean", 0.0),
+            "top3_jaccard_mean": f.get("top3_jaccard_mean", 0.0)}
+
+
+def surface_fingerprint(index: "Index", text: str, res: dict[str, Any]) -> dict[str, Any]:
+    """3단 표면 지문(하드 → 복합 양식 → 단일 표면 독점 브랜드) + 실측 출현율 · 신뢰도(확정/유력/참고)."""
+    f = index.findings or {}
+    model_names = f.get("model_names") or {}
+    fps = f.get("fingerprints") or {}
+    matches = findings_mod.match_fingerprints(text)
+    for m in matches:
+        rec = (fps.get(m["model_id"]) or {}).get(m["pattern"]) or {}
+        m["hits"] = rec.get("hits", 0)
+        m["n"] = rec.get("n_answers", 0)
+        m["rate"] = rec.get("rate", 0.0)
+    hard = [m for m in matches if m["tier"] == "hard"]
+    complex_ = [m for m in matches if m["tier"] == "complex"]
+    tier = confidence = None
+    chosen: list[dict[str, Any]] = []
+    if hard:
+        hard.sort(key=lambda m: (-m["rate"], m["pattern"]))
+        chosen, tier, confidence = hard, "hard", "확정"
+    elif complex_:
+        complex_.sort(key=lambda m: (-m["rate"], m["pattern"]))
+        chosen, tier, confidence = complex_, "complex", "유력"
+    if chosen:
+        top = chosen[0]
+        mid = top["model_id"]
+        same_model = [m for m in chosen if m["model_id"] == mid]
+        surface_name = model_names.get(mid) or findings_mod.MODEL_NAMES.get(mid, mid)
+        evidence = []
+        for m in same_model[:2]:
+            evidence.append(f"{m['label']} — {surface_name} {m['hits']}/{m['n']}답변({round(m['rate'] * 100)}%)에서 확인")
+        return {"available": True, "tier": tier, "confidence": confidence, "model_id": mid,
+                "surface_name": surface_name, "patterns": [m["pattern"] for m in same_model],
+                "hits": top["hits"], "n": top["n"], "rate": top["rate"],
+                "stamp_label": f"원산지 {confidence}", "stamp_surface": surface_name,
+                "evidence": evidence, "line": f"{surface_name} — {evidence[0]}"}
+    # 3단: 매칭 질문의 TOP3에 단 한 표면에서만 오른 브랜드
+    qmatch = _best_question(index, res)
+    matched_brands = set(b for b in (res.get("brand_names") or []) if b)
+    if qmatch:
+        exc = index.exclusive_by_question.get(qmatch["slug"]) or []
+        hit = [e for e in exc if e.get("only_surface") and e["entity_name"] in matched_brands]
+        if hit:
+            cnt = Counter(e["only_surface"] for e in hit)
+            mid = cnt.most_common(1)[0][0]
+            surface_name = model_names.get(mid) or findings_mod.MODEL_NAMES.get(mid, mid)
+            brands = [e["entity_name"] for e in hit if e["only_surface"] == mid][:2]
+            share = f.get("top3_single_surface_share", 0.0)
+            ev = (f"‘{' · '.join(brands)}’ — 이 질문 TOP3에 {surface_name} 한 곳에만 오른 이름"
+                  f" (전체 TOP3 이름의 {round(share * 100, 1):g}%가 단일 표면 전용)")
+            return {"available": True, "tier": "exclusive", "confidence": "참고", "model_id": mid,
+                    "surface_name": surface_name, "patterns": ["exclusive_brand"],
+                    "hits": len(brands), "n": None, "rate": None,
+                    "stamp_label": "원산지 참고", "stamp_surface": surface_name,
+                    "evidence": [ev], "line": ev}
+    line = ("지문 미검출 — 실측 기준선 대조만 "
+            f"(6표면 1위 완전 합의 {round(f.get('top1_unanimous_rate', 0) * 100, 1):g}% · "
+            f"TOP3 이름 {round(f.get('top3_single_surface_share', 0) * 100, 1):g}%는 한 표면에만)")
+    return {"available": False, "tier": "none", "confidence": "", "model_id": None,
+            "surface_name": None, "patterns": [], "hits": 0, "n": None, "rate": None,
+            "stamp_label": "지문 미검출", "stamp_surface": "", "evidence": [line], "line": line}
+
+
+def blindspot_line(index: "Index", res: dict[str, Any]) -> dict[str, Any]:
+    """AI 맹점 경보 — 매칭 질문의 6표면 중 단점·주의·아쉬·한계·부족 언급 표면 수(없는 단점을 지어내지 않음)."""
+    f = index.findings or {}
+    any_rate = float(f.get("blindspot_any_rate") or 0.0)
+    n_ans = f.get("n_responses") or 0
+    qmatch = _best_question(index, res)
+    row = qmatch.get("baseline") if qmatch else None
+    if row is not None:
+        k = int(row.get("blindspot_surfaces") or 0)
+        slug, q_text = qmatch["slug"], qmatch["text"]
+        if k == 0:
+            line = ("AI 맹점 경보: 이 질문 6개 AI 답변 중 단점·주의·아쉬·한계·부족 언급 0건"
+                    f"(전체 {n_ans}답변 평균 {round(any_rate * 100, 1):g}%) — "
+                    "내 예산·용도는 묻지 않은 추천입니다.")
+            return {"kind": "zero", "question_slug": slug, "question_text": q_text, "k": 0, "line": line}
+        line = (f"이 질문 6표면 중 {k}곳이 단점·주의·아쉬·한계·부족을 언급"
+                f"(전체 {n_ans}답변 평균 {round(any_rate * 100, 1):g}%).")
+        return {"kind": "some", "question_slug": slug, "question_text": q_text, "k": k, "line": line}
+    line = (f"AI 답변 {n_ans}개 중 단점·주의·아쉬·한계·부족 언급은 {round(any_rate * 100, 1):g}% — "
+            f"맹점 질문 {f.get('blindspot_zero_questions')}/{f.get('n_questions')}건.")
+    return {"kind": "global", "question_slug": None, "question_text": None, "k": None, "line": line}
+
+
+_COMMUNITY_DOMAINS = ("reddit.com", "clien.net", "a-ha.io", "dcinside.com", "quora.com")
+
+
+def citation_character(domain: str, title: str = "", brands: list[dict[str, Any]] | None = None) -> str:
+    """인용 출처 성격 태그 1개 — 자사 플랫폼 · 순환 인용 · 커뮤니티 · 공식 · 리스트클 · 기타 출처."""
+    d = (domain or "").strip().lower()
+    if d.startswith("www."):
+        d = d[4:]
+    if not d:
+        return "기타 출처"
+    if d == "genrank.com" or d.endswith(".genrank.com"):
+        return "순환 인용"
+    if (d.endswith("naver.com") or d.endswith("naver.me") or d.endswith("google.com")
+            or d.endswith("google.co.kr") or d == "youtube.com" or d.endswith(".youtube.com")):
+        return "자사 플랫폼"
+    if any(d == c or d.endswith("." + c) for c in _COMMUNITY_DOMAINS):
+        return "커뮤니티"
+    tl = (title or "").lower()
+    if any(w in tl for w in findings_mod.LISTICLE_WORDS):
+        return "리스트클"
+    for b in brands or []:
+        slug = (b.get("slug") or "").lower()
+        tok = slug.split("-")[0] if slug else ""
+        if len(tok) >= 3 and tok.isascii() and tok in d:
+            return "공식"
+    return "기타 출처"
 
 
 def _fingerprint(index: Index, brand_names: list[str], text: str) -> dict[str, Any]:
@@ -758,6 +959,26 @@ def analyze(index: Index, text: str) -> dict[str, Any]:
     }
     result["follow_ups"] = _follow_ups(result, index)
     result["ai_excerpt"] = pick_ai_excerpt(index, result, index.week)
+    result["verdict"] = baseline_verdict(index, result)
+    result["origin"] = surface_fingerprint(index, text, result)
+    result["blindspot"] = blindspot_line(index, result)
+    f = index.findings or {}
+    result["corpus"] = {
+        "n_questions": len(index.question_results),
+        "n_responses": sum(len(v) for v in index.question_results.values()),
+        "top1_unanimous_rate": f.get("top1_unanimous_rate", 0.0),
+        "top3_single_surface_share": f.get("top3_single_surface_share", 0.0),
+        "cit_zero_questions": f.get("cit_zero_questions"),
+        "cit_questions": f.get("cit_questions"),
+        "cit_union_mean": f.get("cit_union_mean", 0.0),
+        "listcle_share": f.get("listcle_share", 0.0),
+        "weekly_movement_rate": f.get("weekly_movement_rate", 0.0),
+        "weekly_top1_flips": f.get("weekly_top1_flips"),
+        "weekly_categories": f.get("weekly_categories"),
+        "blindspot_any_rate": f.get("blindspot_any_rate", 0.0),
+        "blindspot_zero_questions": f.get("blindspot_zero_questions"),
+        "blindspot_zero_rate": f.get("blindspot_zero_rate", 0.0),
+    }
     memo = None
     for b in brand_names:
         memo = co_mention_memo(index, b, index.week)
@@ -777,8 +998,10 @@ def vault_payload(res: dict[str, Any]) -> dict[str, Any]:
         items.append({"name": b["name"], "cat_key": p["category_key"], "cat_name": p["category_name"],
                       "rank": p["rank"], "score": round(float(p["score"]), 2)})
     text = " ".join((res.get("text") or "").split())
+    snapshot = [{"brand": it["name"], "rank": it["rank"], "cat": it["cat_key"], "score": it["score"]}
+                for it in items[:6]]
     return {"token": res.get("id") or "", "preview": text[:40], "saved_week": res.get("week") or "",
-            "items": items[:6], "url": f"/r/{res.get('id') or ''}"}
+            "items": items[:6], "brand_snapshot": snapshot, "url": f"/r/{res.get('id') or ''}"}
 
 
 # ------------------------------------------------- S2/S4 read helpers
@@ -863,7 +1086,13 @@ def _has_hint(s: str) -> bool:
 
 
 def _citation_domains(citations: list[dict[str, Any]], limit: int = 2) -> list[str]:
-    out: list[str] = []
+    return [x["domain"] for x in _citation_details(citations, limit=limit)]
+
+
+def _citation_details(citations: list[dict[str, Any]], limit: int = 2,
+                      brands: list[dict[str, Any]] | None = None) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
     for c in citations or []:
         d = (c.get("domain") or "").strip().lower()
         if not d and c.get("url"):
@@ -871,8 +1100,10 @@ def _citation_domains(citations: list[dict[str, Any]], limit: int = 2) -> list[s
             d = m.group(1).lower() if m else ""
         if d.startswith("www."):
             d = d[4:]
-        if d and d not in out:
-            out.append(d)
+        if not d or d in seen:
+            continue
+        seen.add(d)
+        out.append({"domain": d, "character": citation_character(d, c.get("title") or "", brands)})
         if len(out) >= limit:
             break
     return out
@@ -928,10 +1159,12 @@ def pick_ai_excerpt(index: Index, res: dict[str, Any], week: str) -> dict[str, A
                 continue
             key = (-q_score, -mentions, order.get(r["model_id"], 99), slug)
             if best is None or key < best[0]:
+                details = _citation_details(r["citations"], brands=res.get("brands"))
                 best = (key, {
                     "slug": slug, "question_text": q_text, "model_name": r["model_name"],
                     "model_id": r["model_id"], "excerpt": _clip_sentence(chosen),
-                    "domains": _citation_domains(r["citations"]), "mentions": mentions,
+                    "domains": [d["domain"] for d in details], "domain_tags": details,
+                    "mentions": mentions,
                     "week": r.get("week_start") or week, "overlap": overlap[:3],
                     "entity_hits": ent_hits[:3],
                 })

@@ -87,10 +87,37 @@
     return isFinite(n) ? n.toFixed(2) : "—";
   }
 
+  function entryItems(entry) {
+    if (entry.items && entry.items.length) return entry.items;
+    return (entry.brand_snapshot || []).map(function (x) {
+      return { name: x.brand, cat_key: x.cat, cat_name: "", rank: x.rank, score: x.score };
+    });
+  }
+
+  function recheckSummary(list, dict) {
+    if (!dict || !dict.week) return "";
+    var entries = 0, moved = 0, top1lost = 0;
+    list.forEach(function (entry) {
+      if (!entry || !entry.saved_week || entry.saved_week === dict.week) return;
+      var items = entryItems(entry);
+      if (!items.length) return;
+      entries++;
+      items.forEach(function (it) {
+        var cur = dict.brands ? dict.brands[it.name] : null;
+        if (!cur || cur.rank == null || it.rank == null) return;
+        if (Number(cur.rank) !== Number(it.rank)) moved++;
+        if (Number(it.rank) === 1 && Number(cur.rank) > 1) top1lost++;
+      });
+    });
+    if (!entries) return "";
+    return "지난주 검거 " + entries + "건 중 " + moved + "건 순위 변동" +
+      (top1lost ? " · " + top1lost + "건 1위 밀림" : "") + " (측정 주 " + dict.week + " 대조)";
+  }
+
   function diffHtml(entry, dict) {
     var vault = document.getElementById("vault");
     var nextKo = vault ? (vault.getAttribute("data-next-week-ko") || "") : "";
-    var items = entry.items || [];
+    var items = entryItems(entry);
     if (!items.length) return "순위 기록 없이 보관된 항목입니다 (측정 주 " + esc(entry.saved_week || "") + ").";
     var it = items[0];
     var cur = dict && dict.brands ? dict.brands[it.name] : null;
@@ -133,6 +160,12 @@
     if (emptyEl) emptyEl.hidden = list.length > 0;
     if (!list.length) { listEl.innerHTML = ""; return; }
     loadDict().then(function (dict) {
+      var recheck = document.getElementById("vault-recheck");
+      if (recheck) {
+        var summary = recheckSummary(list, dict);
+        recheck.textContent = summary;
+        recheck.hidden = !summary;
+      }
       var html = "";
       list.forEach(function (entry, i) {
         var token = entry.token || ("v" + i);

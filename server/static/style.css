@@ -489,6 +489,72 @@ mark.hl {
   .vault-btns .btn, .memo-btns .btn { flex: 1 1 auto; }
 }
 
+/* ------------------------------------------------------------- v3 additions */
+.quote-toggle { position: absolute; opacity: 0; pointer-events: none; }
+.quote-text.quote-clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.quote-toggle:checked ~ .quote-text.quote-clamp { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.quote-expand {
+  display: inline-flex; align-items: center; min-height: 28px; font-size: 12.5px; color: var(--ink-soft);
+  text-decoration: underline; cursor: pointer;
+}
+.quote-expand::before { content: attr(data-open); }
+.quote-toggle:checked ~ .quote-expand::before { content: attr(data-close); }
+
+.origin-row { flex-direction: row; align-items: center; justify-content: flex-start; text-align: left; gap: 12px; margin: 10px 0 4px; }
+.origin-stamp { transform: rotate(-2deg); min-width: 132px; max-width: 46%; padding: 8px 10px 6px; }
+.origin-stamp .stamp-label { font-size: 17px; }
+.origin-stamp .stamp-sub { font-family: var(--mono); font-size: 12px; font-weight: 700; margin-top: 2px; white-space: normal; }
+.stamp-origin-hard { color: var(--red); border-color: var(--red); }
+.stamp-origin-complex { color: var(--amber); border-color: var(--amber); }
+.stamp-origin-exclusive { color: var(--green); border-color: var(--green); }
+.verdict-col { flex: 1 1 0; min-width: 0; }
+.verdict-line { margin: 0 0 2px; font-family: var(--serif); font-size: 20px; line-height: 1.22; word-break: keep-all; }
+.verdict-sub { margin: 0 0 2px; font-size: 11.5px; color: var(--ink-soft); word-break: keep-all; }
+.origin-row .stamp-summary { font-size: 11px; color: var(--muted); text-align: left; }
+.blindspot-line {
+  margin: 6px 0 0; padding: 6px 8px; border-left: 3px solid var(--hl); background: #FFFEF9;
+  font-size: 13px; line-height: 1.45; word-break: keep-all;
+}
+.ledger { list-style: none; margin: 6px 0 0; padding: 0; }
+.ledger li {
+  display: flex; align-items: baseline; gap: 4px; padding: 4px 0; border-bottom: 1px dotted var(--rule-soft);
+  font-size: 12.5px; line-height: 1.42; word-break: keep-all;
+}
+.ledger li:last-child { border-bottom: 0; }
+.ledger-k { flex: 0 1 auto; font-weight: 700; white-space: nowrap; }
+.ledger-dots { flex: 1 1 12px; min-width: 8px; border-bottom: 1px dotted var(--rule); transform: translateY(-3px); }
+.ledger-v { flex: 0 1 auto; max-width: 78%; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.ledger-src { flex: 0 0 auto; font-size: 11.5px; }
+.fold-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.fold-actions .btn { flex: 1 1 auto; min-height: 44px; padding: 0 8px; font-size: 12.5px; }
+.origin-evidence { margin: 2px 0 6px; padding-left: 18px; font-size: 13px; color: var(--ink-soft); }
+.cite-tag {
+  display: inline-block; font-size: 11px; border: 1px solid var(--rule); padding: 0 4px; margin-left: 2px;
+  color: var(--ink-soft); vertical-align: 1px;
+}
+.baseline-teaser { margin: 24px 0 8px; padding: 12px 14px; border: 1px dashed var(--ink-soft); background: #FFFEF9; }
+.baseline-teaser h2.block-title { font-size: 19px; }
+.baseline-teaser .ledger li { font-size: 13px; }
+.baseline-link { margin: 8px 0 0; font-size: 14px; font-weight: 700; }
+.baseline-rows li { font-size: 13.5px; }
+.baseline-rows .ledger-k { white-space: normal; }
+.vault-recheck { margin: 4px 0 0; font-size: 12px; color: var(--red); font-weight: 700; }
+
+@media (max-width: 640px) {
+  .origin-row { gap: 8px; margin: 8px 0 2px; }
+  .origin-stamp { min-width: 112px; padding: 6px 8px 4px; }
+  .origin-stamp .stamp-label { font-size: 15px; }
+  .verdict-line { font-size: 17px; }
+  .verdict-sub { font-size: 11px; }
+  .blindspot-line { font-size: 12px; margin-top: 4px; padding: 4px 6px; }
+  .ledger li { font-size: 11.5px; padding: 3px 0; }
+  .fold-actions .btn { font-size: 12px; }
+  .quote-text.quote-clamp { font-size: 15.5px; line-height: 1.58; }
+  .baseline-teaser { padding: 10px 10px; }
+  .baseline-teaser .ledger li { font-size: 12px; }
+  .baseline-rows li { font-size: 12.5px; }
+}
+
 /* touch targets: 모든 누를 수 있는 컨트롤은 최소 44px */
 button, .btn, summary, .nav a, .sample-tab, .pager a { min-height: 44px; }
 a.inline-link, .receipt a { touch-action: manipulation; }

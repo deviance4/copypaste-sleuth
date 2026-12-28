@@ -31,7 +31,8 @@ from common.weekcode import dday_label, next_refresh_info, next_week_start, week
 from scripts.build_public_seed import scan_leaks  # noqa: E402
 from server import app as app_mod, chatroom, ics, sleuth  # noqa: E402
 
-FORBIDDEN_V2 = ["100% 확정", "확정", "적중", "복붙이다", "linear-gradient", "radial-gradient", "<table",
+# v3: '원산지 확정' (표면 지문 신뢰도 3단: 확정/유력/참고)은 허용하되 복붙 단정 표현은 금지
+FORBIDDEN_V2 = ["100% 확정", "적중", "복붙이다", "linear-gradient", "radial-gradient", "<table",
                 "AI " + "기반", "한" + "눈에", "인" + "사이트", "no" + "index"]
 
 

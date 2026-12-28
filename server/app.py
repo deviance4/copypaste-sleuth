@@ -15,6 +15,7 @@ Routes
   GET  /brand/{slug}        브랜드 기록
   GET  /question/{slug}     질문: 4주 언급률
   GET  /status              데이터 출처·상태 (시드 현황, API 경로, 상태 재현 링크)
+  GET  /baseline            이번 주 감별 기준선 전표 (v3 실측 기준선, 표·차트 없음)
   GET  /chat                카톡 단톡방 .txt 통째 로컬 검거 (브라우저에서만 파싱 · 서버 전송 0B)
   GET  /watch/{id}.ics      매주 일요일 09:00 KST 재검거 알림 일정 (RFC 5545, VALARM)
   GET  /og/…png             Open Graph 카드 (1200×630 PNG, 페이지별로 다름)
@@ -206,6 +207,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._question(index, site, path[len("/question/"):].strip("/"), state, head_only)
             if path == "/status":
                 return self._status(index, conn, site, state, head_only)
+            if path in ("/baseline", "/baseline/"):
+                return self._baseline(index, site, state, head_only)
             if path in ("/chat", "/chat/"):
                 return self._chat(index, site, state, head_only)
             if path.startswith("/watch/") and path.endswith(".ics"):
@@ -241,8 +244,9 @@ class Handler(BaseHTTPRequestHandler):
         samples = [(s, sleuth.analyze(index, s["text"])) for s in sleuth.SAMPLES]
         body = render.home_body(index, samples, week, state=state, site_url=site)
         title = "복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임?"
-        desc = (f"카톡·블로그·제안서의 추천 문장을 붙여넣으면 GenRank.com AI 추천 순위와 대조해 형광펜·검거 도장·"
-                f"순열 복붙 지수·되묻기 질문 3줄을 영수증 한 장으로 찍어드립니다. 출처: GenRank.com · 측정 주 {week}.")
+        f = index.findings or {}
+        desc = (f"친구가 카톡으로 보낸 그 추천, 어느 AI가 쓴 문장일까? {f.get('n_questions')}질문 {f.get('n_responses')}답변 실측 기준선과 "
+                f"3단 표면 지문으로 원산지·출처 성격·AI 맹점을 감열지 영수증 한 장으로 찍어드립니다. 출처: GenRank.com · 측정 주 {week}.")
         title, desc, og_path, cpath = self._state_meta_override(state, title, desc, "/og/home.png", "/")
         html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
                                  body=body, active="home", week=week, state=state)
@@ -257,7 +261,9 @@ class Handler(BaseHTTPRequestHandler):
         week = index.week
         body = render.sample_page_body(sample, res, week, site_url=site)
         title = f"샘플 {n} · {sample['title']} — 복붙 감별소"
-        desc = (f"“{sample['text'][:70]}…” 샘플 검거 영수증 — {res['stamp']['label']} {res['stamp']['score']}%. "
+        o = res.get("origin") or {}
+        desc = (f"“{sample['text'][:70]}…” 샘플 원산지 감정 전표 — {o.get('stamp_label') or ''} "
+                f"{o.get('stamp_surface') or ''} · {res['stamp']['label']} {res['stamp']['score']}% (참고). "
                 f"출처: GenRank.com · 측정 주 {week}.")
         title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/sample-{n}.png", f"/sample/{n}")
         html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
@@ -277,7 +283,11 @@ class Handler(BaseHTTPRequestHandler):
             title = f"{res['stamp']['label']} {res['stamp']['score']}% · {key_brand} 추천 문장 검거 영수증 — 복붙 감별소"
         else:
             title = "매칭 0건 · 추천 문장 검거 영수증 — 복붙 감별소"
-        desc = (f"“{text[:64]}…” 문장 검거 영수증 — 순열 복붙 지수 {res['echo']}/100, {res['stamp']['label']}. "
+        o = res.get("origin") or {}
+        v = res.get("verdict") or {}
+        mult_txt = (f" · 실측 기준선 대비 {v['mult']:g}배 겹침" if v.get("mult") is not None else "")
+        desc = (f"“{text[:64]}…” 원산지 감정 전표 — {o.get('stamp_label') or ''} {o.get('stamp_surface') or ''}"
+                f"{mult_txt} · 참고 순열 복붙 지수 {res['echo']}/100, {res['stamp']['label']}. "
                 f"되묻기 질문 3줄·동시 언급 대안 포함. 출처: GenRank.com · 측정 주 {week}.")
         title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/receipt-{token}.png", f"/r/{token}")
         html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
@@ -348,6 +358,20 @@ class Handler(BaseHTTPRequestHandler):
         html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
                                  body=body, week=index.week, state=state)
         self._html(200, html, head_only=head_only)
+
+    def _baseline(self, index, site: str, state: str, head_only: bool) -> None:
+        week = index.week
+        body = render.baseline_body(index, week)
+        title = "이번 주 감별 기준선 전표 — 복붙 감별소"
+        f = index.findings or {}
+        desc = (f"GenRank.com 공개 API v2 실측 기준선 전표(측정 주 {week}) — {f.get('n_questions')}질문 {f.get('n_responses')}응답: "
+                f"6표면 1위 완전 합의 {render.pct_round(f.get('top1_unanimous_rate'))}, 공통 인용 도메인 0개 질문 "
+                f"{f.get('cit_zero_questions')}/{f.get('cit_questions')}, 한 표면에만 오른 TOP3 브랜드 {render.pct_round(f.get('top3_single_surface_share'))}. "
+                "표·차트 없이 감열지 전표 행으로만.")
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, "/og/baseline.png", "/baseline")
+        html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
+                                 body=body, active="", week=week, state=state)
+        self._html(200, html, head_only=head_only, cache="public, max-age=60")
 
     def _status(self, index, conn, site: str, state: str, head_only: bool) -> None:
         body = render.status_body(index, conn, index.week, state=state)
@@ -439,9 +463,19 @@ class Handler(BaseHTTPRequestHandler):
                                       "대화방 .txt를 브라우저에서만 읽어 순위 그대로 나열·질문→답장 2분 내 장문·링크 패턴을 영수증으로",
                                       None, None, "green", footer)
             elif stem == "status":
+                nq = (index.findings or {}).get("n_questions")
+                nr = (index.findings or {}).get("n_responses")
                 card = og.render_card(f"측정 주 {week} · 데이터 출처", "복붙 감별소 데이터 출처·상태",
-                                      "GenRank.com 공개 API v2 · 561개 카테고리 TOP3 · 추적 10곳 TOP10 · 6개 브랜드 표면 언급",
+                                      f"GenRank.com 공개 API v2 · 561개 카테고리 TOP3 · 추적 10곳 TOP10 · 실측 {nq}질문 {nr}응답",
                                       None, None, "green", footer)
+            elif stem == "baseline":
+                f = index.findings or {}
+                card = og.render_card(f"측정 주 {week} · 감별 기준선 전표",
+                                      f"6표면 1위 합의 {render.pct_round(f.get('top1_unanimous_rate'))} · "
+                                      f"공통 인용 도메인 0개 {f.get('cit_zero_questions')}/{f.get('cit_questions')}",
+                                      f"한 표면에만 오른 TOP3 브랜드 {render.pct_round(f.get('top3_single_surface_share'))} · "
+                                      f"TOP10 순위 변동 {render.pct_round(f.get('weekly_movement_rate'))}",
+                                      None, None, "red", footer)
             elif stem.startswith("state-"):
                 st = stem[len("state-"):]
                 if st not in STATES:
@@ -454,19 +488,22 @@ class Handler(BaseHTTPRequestHandler):
                 n = int(stem[len("sample-"):])
                 s = sleuth.SAMPLE_BY_N[n]
                 r = sleuth.analyze(index, s["text"])
-                card = og.render_card(f"샘플 {n} · {s['label']}", s["text"], "",
-                                      r["stamp"]["label"], r["stamp"]["score"],
-                                      og.receipt_stamp_color(r["stamp"]["kind"]), footer)
+                o = r.get("origin") or {}
+                card = og.render_card(f"샘플 {n} · {s['label']} · 원산지 감정 전표", s["text"],
+                                      _verdict_sub(r),
+                                      o.get("stamp_label") or r["stamp"]["label"], None,
+                                      _origin_color(o), footer)
             elif stem.startswith("receipt-"):
                 token = stem[len("receipt-"):]
                 text = sleuth.decode_receipt_id(token)
                 if text is None:
                     raise KeyError(stem)
                 r = sleuth.analyze(index, text)
-                kicker = f"검거 영수증 · 측정 주 {week} · 순열 복붙 지수 {r['echo']}/100"
-                card = og.render_card(kicker, text, "",
-                                      r["stamp"]["label"], r["stamp"]["score"],
-                                      og.receipt_stamp_color(r["stamp"]["kind"]), footer)
+                o = r.get("origin") or {}
+                kicker = f"원산지 감정 전표 · 측정 주 {week} · 참고 순열 복붙 지수 {r['echo']}/100"
+                card = og.render_card(kicker, text, _verdict_sub(r),
+                                      o.get("stamp_label") or r["stamp"]["label"], None,
+                                      _origin_color(o), footer)
             elif stem.startswith("category-"):
                 key = stem[len("category-"):]
                 cat = index.categories.get(key)
@@ -506,9 +543,19 @@ class Handler(BaseHTTPRequestHandler):
                         if q["slug"] == slug:
                             qt = q["text"]
                             items.append(f"{oname} {render.pct_txt(q.get('inclusion_rate_4w'))}")
+                b = index.baselines.get(slug) or {}
+                if qt is None:
+                    rows = index.question_results.get(slug) or []
+                    if rows:
+                        qt = rows[0].get("question_text")
+                    elif b.get("question_text"):
+                        qt = b["question_text"]
                 if qt is None:
                     raise KeyError(slug)
-                card = og.render_card(f"측정 주 {week} · 질문", f"“{qt}”", " · ".join(items[:3]),
+                sub = " · ".join(items[:3]) if items else (
+                    f"6표면 1위 합의 {render.pct_round(b.get('top3_jaccard_mean'))} Jaccard · "
+                    f"공통 인용 도메인 {b.get('cit_intersection') or 0}개 · 맹점 {b.get('blindspot_surfaces')}/6") if b else ""
+                card = og.render_card(f"측정 주 {week} · 질문 실측 기준선", f"“{qt}”", sub,
                                       None, None, "red", footer)
             else:
                 raise KeyError(stem)
@@ -519,7 +566,7 @@ class Handler(BaseHTTPRequestHandler):
     # -------------------------------------------------------------- sitemap
     def _sitemap(self, index, site: str, head_only: bool) -> None:
         base = site.rstrip("/")
-        urls = [f"{base}/", f"{base}/chat", f"{base}/status"]
+        urls = [f"{base}/", f"{base}/chat", f"{base}/status", f"{base}/baseline"]
         for s in sleuth.SAMPLES:
             urls.append(f"{base}/sample/{s['n']}")
             urls.append(f"{base}/r/{sleuth.encode_receipt_id(s['text'])}")
@@ -535,11 +582,29 @@ class Handler(BaseHTTPRequestHandler):
                 if q.get("slug") and q["slug"] not in seen:
                     seen.add(q["slug"])
                     urls.append(f"{base}/question/{q['slug']}")
+        for slug in index.question_results:
+            if slug not in seen:
+                seen.add(slug)
+                urls.append(f"{base}/question/{slug}")
         self._send(200, render.sitemap(urls).encode("utf-8"), "application/xml; charset=utf-8",
                    cache="public, max-age=300", head_only=head_only)
 
     def log_message(self, fmt, *args):  # concise access log
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+
+def _verdict_sub(r: dict) -> str:
+    v = r.get("verdict") or {}
+    if v.get("available") and v.get("mult") is not None:
+        return f"실측 평균 대비 {v['mult']:g}배 겹침 · 이 문장 {render.pct_round(v.get('a'))} / 기준선 {render.pct_round(v.get('b'))}"
+    if v.get("available"):
+        return f"이 문장 {render.pct_round(v.get('a'))} · 실측 기준선 대비 겹침"
+    return "매칭 브랜드 없음"
+
+
+def _origin_color(origin: dict) -> str:
+    tier = (origin or {}).get("tier")
+    return {"hard": "red", "complex": "amber", "exclusive": "green"}.get(tier, "gray")
 
 
 def bind_from_env(environ=None) -> tuple[str, int]:
