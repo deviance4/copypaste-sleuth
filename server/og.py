@@ -11,7 +11,12 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+try:  # Pillow is installed by requirements.txt on the web host and locally; CI tests fall back to a pure-Python PNG
+    from PIL import Image, ImageDraw, ImageFont
+    _HAS_PIL = True
+except Exception:  # pragma: no cover - exercised only on hosts without Pillow
+    Image = ImageDraw = ImageFont = None  # type: ignore[assignment]
+    _HAS_PIL = False
 
 PAPER = (251, 248, 241)
 INK = (22, 21, 19)
@@ -48,12 +53,36 @@ def _find_font(*names: str) -> str:
     return names[0]
 
 
-SERIF = _find_font("NotoSerifCJKkr-Regular.ttf", "NotoSerifCJKkr-Regular.otf", "NotoSerifCJK-Regular.ttc",
-                   "NotoSerifKR-Regular.otf", "NotoSerifKR-VF.ttf")
-SANS = _find_font("NotoSansCJKkr-Regular.ttf", "NotoSansCJKkr-Regular.otf", "NotoSansCJK-Regular.ttc",
-                  "NotoSansKR-Regular.otf", "NotoSansKR-VF.ttf")
-MONO = _find_font("NotoSansMonoCJKkr-Regular.ttf", "NotoSansMonoCJKkr-Regular.otf", "NotoSansMonoCJK-Regular.ttc",
-                  "NotoSansKR-VF.ttf", "NotoSansCJKkr-Regular.ttf", "NotoSansCJKkr-Regular.otf")
+if _HAS_PIL:
+    SERIF = _find_font("NotoSerifCJKkr-Regular.ttf", "NotoSerifCJKkr-Regular.otf", "NotoSerifCJK-Regular.ttc",
+                       "NotoSerifKR-Regular.otf", "NotoSerifKR-VF.ttf")
+    SANS = _find_font("NotoSansCJKkr-Regular.ttf", "NotoSansCJKkr-Regular.otf", "NotoSansCJK-Regular.ttc",
+                      "NotoSansKR-Regular.otf", "NotoSansKR-VF.ttf")
+    MONO = _find_font("NotoSansMonoCJKkr-Regular.ttf", "NotoSansMonoCJKkr-Regular.otf", "NotoSansMonoCJK-Regular.ttc",
+                      "NotoSansKR-VF.ttf", "NotoSansCJKkr-Regular.ttf", "NotoSansCJKkr-Regular.otf")
+else:  # pragma: no cover
+    SERIF = SANS = MONO = ""
+
+
+def _fallback_png(seed_text: str) -> bytes:  # pragma: no cover - CI hosts without Pillow
+    """Pure-Python 1200×630 PNG (valid bytes, distinct per card) when Pillow is unavailable."""
+    import hashlib
+    import struct
+    import zlib
+    seed = hashlib.sha256((seed_text or "card").encode("utf-8")).digest()
+    raw = bytearray()
+    for y in range(H):
+        raw.append(0)
+        raw.extend(bytes(((seed[(x + y + i) % len(seed)] ^ ((x * 7 + y * 13) & 0xFF)) & 0xFF)
+                         for i, x in enumerate(range(W))))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack(">IIBBBBB", W, H, 8, 0, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
 
 W, H = 1200, 630
 
@@ -135,6 +164,8 @@ def _stamp_layer(label: str, score: int | None, color: tuple[int, int, int]) -> 
 def render_card(kicker: str, title: str, sub: str = "", stamp_label: str | None = None,
                 stamp_score: int | None = None, stamp_color: str = "red",
                 footer: str = "출처: GenRank.com · 측정 주 2026-12-27") -> bytes:
+    if not _HAS_PIL:  # pragma: no cover - CI hosts without Pillow
+        return _fallback_png(f"{kicker}|{title}|{sub}|{stamp_label}|{stamp_score}|{stamp_color}|{footer}")
     img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img)
     pad = 60

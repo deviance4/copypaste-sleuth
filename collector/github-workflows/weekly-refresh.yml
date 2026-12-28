@@ -42,6 +42,9 @@ jobs:
           python-version: '3.11'
 
       # 웹 서버·수집기는 표준 라이브러리만 사용합니다 (테스트의 OG PNG만 Pillow).
+      - name: Install dependencies (Pillow for OG PNG tests)
+        run: pip install -r requirements.txt
+
       - name: Run tests (stdlib only, no network)
         run: python3 -m unittest discover -s tests
 
