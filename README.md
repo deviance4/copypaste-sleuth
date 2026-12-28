@@ -2,6 +2,8 @@
 
 > **문장 1건의 원산지 포렌식(Provenance Forensics) 영수증 — 문장 1개 또는 카톡 대화방 `.txt` 통째.**
 > 받은 추천 문장을 붙여넣으면 GenRank.com 공개 API v2의 **100질문·600답변 실측 기준선**과 3단 표면 지문으로 ① 원산지 등급(확정/유력/참고/미검출) ② **실측 평균 대비 겹침 배수** ③ AI 맹점 1줄 ④ 출처 성격 태그를 감열지 영수증 한 장으로 찍습니다. GenRank.com 공모전 2027 개발 트랙 참가번호 `0847` · 측정 주 **2026-12-27**.
+>
+> **주간 자동 갱신 ● 활성**: `.github/workflows/weekly-refresh.yml` (일 02:00 KST) · 최근 실행 [Actions #5](https://github.com/deviance4/copypaste-sleuth/actions/runs/52200773094) `workflow_dispatch` 테스트 71 통과 · 수집 단계는 저장소 Secret `GENRANK_API_KEY` 미등록으로 차단(그 전까지 Pickle 주간 스케줄 작업이 매주 수행) · **다음 2027-01-03(일) 02:00 KST (D-6)**
 
 - 라이브: <https://copypaste-sleuth.onrender.com> (`/` · `/baseline` · `/chat` · `/status`) · GitHub: <https://github.com/deviance4/copypaste-sleuth> · Render `main` 자동 배포 · 구 주소 <https://weekly-flip-radio.onrender.com> 는 같은 경로로 **301** 리다이렉트
 - 시연 영상 (YouTube 공개 · 1:12 · 1920×1080 · 7.7MB): <https://youtu.be/3toouM490FM> — 라이브 배포본을 Playwright로 조작해 녹화(`scripts/demo_video.py`)
@@ -9,7 +11,7 @@
 ## 모바일·타이포·색상 실측 검증 (390×844 / 1440×900)
 
 - **실캡처 25장 `docs/screenshots/`** — 모바일 `390×844@2x = 780×1688` PNG: `mobile-01-home.png`, `mobile-03-receipt-top.png`, `mobile-09-chat-receipt.png`, `mobile-11-vault.png` 등 12장 + 데스크톱 1440×900 13장. 재캡처: `python3 scripts/screenshots.py --url https://copypaste-sleuth.onrender.com`
-- **첫 폴드 실측(390×844)**: 헤더 `78px` · 영수증 첫 블록(전표 메타 → 원산지 도장·판정 1줄 → AI 맹점 1줄 → 근거 3행 → 형광펜 원문 4줄 클램프 → 행동 1줄) `≈628px ≤ 760px` · 가로 넘침 `0px` · `44px` 미만 터치 컨트롤 `0개` · JS 오류 `0건`
+- **첫 폴드 실측(390×844)**: 헤더 `78px` · 영수증 첫 블록(전표 메타 → 원산지 도장·판정 1줄 → AI 맹점 1줄 → 근거 3행 → 형광펜 원문 4줄 클램프 → 행동 1줄) `601px ≤ 760px` · 행동 1줄 하단 `738px ≤ 844px` · 가로 넘침 `0px`(홈·영수증·빈 결과·카테고리·채팅·상태) · `44px` 미만 터치 컨트롤 `0개` · JS 오류 `0건`
 - **색 토큰**: 감열지 `#FBF8F1` / 잉크 `#161513` / 도장 `#C22B2B` / 형광펜 `#FFE27A` — 그라데이션 `0`, `<table>` `0`, 차트 `0`
 - **서체·타이포**: Noto Serif KR 800 훅 `40px`(모바일 27px) · Noto Sans KR `16px`/행간 `1.62` · `word-break: keep-all` · 숫자 `tabular-nums`
 - **반응형 근거**: `server/static/style.css`의 `@media (max-width: 640px)` · `overflow-x: hidden` · 터치 타깃 `min-height: 44px`
@@ -50,7 +52,7 @@ python3 collector/collect.py --print-plan --v3 --only-questions   # v3 100질문
 
 ## 주간 자동 갱신 (매주 일요일 02:00 KST = `cron: '0 17 * * 6'` UTC)
 
-`.github/workflows/weekly-refresh.yml` → `collector/collect.py --with-s4 --refresh-log` → `scripts/build_public_seed.py` → `scripts/build_brand_dict.py` → 변경 시 커밋·푸시(시드·brand_dict·`docs/refresh-log.md`) → Render Auto-Deploy. Secret은 GitHub 저장소 Secret `GENRANK_API_KEY`에만 있습니다. 수동 절차: `GENRANK_API_KEY=… python3 collector/collect.py --with-s4 && python3 scripts/build_public_seed.py && python3 scripts/build_brand_dict.py`. **다음 자동 갱신: 2027-01-03(일) 02:00 KST (D-6)** — 푸터·`/status`에도 오늘 날짜(KST) 기준으로 동적 계산해 표시합니다. 실행 이력은 [`docs/refresh-log.md`](docs/refresh-log.md)에 남습니다.
+`.github/workflows/weekly-refresh.yml` → `collector/collect.py --with-s4 --refresh-log` → `scripts/build_public_seed.py` → `scripts/build_brand_dict.py` → 변경 시 커밋·푸시(시드·brand_dict·`docs/refresh-log.md`) → Render Auto-Deploy. **워크플로 파일은 GitHub 웹 UI(`deviance4` 세션)로 실제 커밋**(`2962971`)했고 `workflow_dispatch` 실측 실행 [Actions #5](https://github.com/deviance4/copypaste-sleuth/actions/runs/52200773094)(2026-12-28, `force=true`)에서 **테스트 71개 통과**를 확인했습니다. 저장소 Secret `GENRANK_API_KEY`가 아직 등록되지 않아 수집 단계는 `RuntimeError: GENRANK_API_KEY is not set`으로 차단 상태이며(웹 UI 비밀값 입력 실패 — 브라우저 자동 주입 불가), Secret 등록 전까지 주간 갱신은 같은 명령을 실행하는 **Pickle 주간 스케줄 작업(매주 일 02:00 KST)** 이 수행합니다. Secret을 한 번 등록하면(Repo Settings → Secrets and variables → Actions → New repository secret, 이름 `GENRANK_API_KEY`) 워크플로가 자동으로 대신합니다. 수동 절차: `GENRANK_API_KEY=… python3 collector/collect.py --with-s4 && python3 scripts/build_public_seed.py && python3 scripts/build_brand_dict.py`. **다음 자동 갱신: 2027-01-03(일) 02:00 KST (D-6)** — 푸터·`/status`에도 오늘 날짜(KST) 기준으로 동적 계산해 표시합니다. 실행 이력은 [`docs/refresh-log.md`](docs/refresh-log.md)에 남습니다.
 
 ## v3 새 기능 7줄
 
@@ -110,12 +112,12 @@ seed/flips.seed.json 공개 응답·집계만(7.0MB) · tests/ test_sleuth · te
 
 ## 검증 로그 (라이브 `curl` 실측 — 2026-12-28 KST, 배포 후 갱신)
 
-- `GET /` → `<title>복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임?</title>` · `og:image /og/home.png` · `canonical /`
-- `GET /baseline` → `<title>이번 주 감별 기준선 전표 — 복붙 감별소</title>` · `og:image /og/baseline.png` · `canonical /baseline`
-- `GET /question/{slug}` → `<title>{질문} — 6표면 … | 복붙 감별소</title>` · `og:image /og/question-{slug}.png` · `canonical /question/{slug}` (100개 slug 200)
-- `GET /chat` → `<title>카톡 단톡방 통째 검거 — 브라우저에서만 처리 · 복붙 감별소</title>` · `og:image /og/chat.png` · `canonical /chat`
-- `GET /status` → `<title>데이터 출처·상태 — 복붙 감별소</title>` · `og:image /og/status.png` · `canonical /status`
-- `GET /sample/1` → `<title>샘플 1 · 지인 카톡 — 공유기·러닝화 추천 — 복붙 감별소</title>` · `og:image /og/sample-1.png` · `canonical /sample/1` · `og:type article`
+- `GET /` → `200` · `<title>복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임?</title>` · `og:image https://copypaste-sleuth.onrender.com/og/home.png` · `canonical https://copypaste-sleuth.onrender.com/` · `og:type website`
+- `GET /baseline` → `200` · `<title>이번 주 감별 기준선 전표 — 복붙 감별소</title>` · `og:image …/og/baseline.png` · `canonical …/baseline` · `og:type website`
+- `GET /question/cloud-storage-services-businesses-ko` → `200` · `<title>기업용으로 가장 좋은 클라우드 스토리지는? — 6표면 1위 4곳 분산 | 복붙 감별소</title>` · `og:image …/og/question-cloud-storage-services-businesses-ko.png` · `canonical …/question/cloud-storage-services-businesses-ko` (질문 100개 + overview 4개 = sitemap 104개, 전부 200)
+- `GET /chat` → `200` · `<title>카톡 단톡방 통째 검거 — 브라우저에서만 처리 · 복붙 감별소</title>` · `og:image …/og/chat.png` · `canonical …/chat`
+- `GET /status` → `200` · `<title>데이터 출처·상태 — 복붙 감별소</title>` · `og:image …/og/status.png` · `canonical …/status`
+- `GET /sample/1` → `200` · `<title>샘플 1 · 지인 카톡 — 공유기·러닝화 추천 — 복붙 감별소</title>` · `og:image …/og/sample-1.png` · `canonical …/sample/1` · `og:type article`
 
 - 구현 지점: `server/render.py:render_head()` (title·description·canonical·og:*/twitter:*/robots 전부 페이지 인자) · `server/app.py` 라우트별 `og_path` 분기 · `_state_meta_override()` · `og.py` 1200×630 PNG 생성.
 

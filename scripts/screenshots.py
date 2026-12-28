@@ -77,9 +77,9 @@ def main() -> int:
             page.goto(base + "/sample/1", wait_until="networkidle")
             page.screenshot(path=str(out / "desktop-03-sample-receipt.png"), full_page=True)
 
-            # save sample 1 into 내 검거함 (localStorage)
-            page.locator("article.receipt [data-vault-save]").scroll_into_view_if_needed()
-            page.click("article.receipt [data-vault-save]")
+            # save sample 1 into 내 검거함 (localStorage) — fold action + full action both carry data-vault-save
+            page.locator("article.receipt [data-vault-save]").first.scroll_into_view_if_needed()
+            page.locator("article.receipt [data-vault-save]").first.click()
             page.wait_for_timeout(250)
             print("vault save toast:", page.inner_text("#toast"))
 
@@ -94,7 +94,7 @@ def main() -> int:
             page.screenshot(path=str(out / "desktop-04-pasted-receipt.png"), full_page=True)
 
             # copy button → toast
-            page.click('[data-copy="ask-r"]')
+            page.locator('[data-copy="ask-r"]').first.click()
             page.wait_for_timeout(250)
             print("copy toast:", page.locator("#toast.show").count(), page.inner_text("#toast"))
             page.screenshot(path=str(out / "desktop-05-receipt-toast.png"))
@@ -141,8 +141,8 @@ def main() -> int:
 
             # sample 1 on mobile → 보관 → home vault
             m.goto(base + "/sample/1", wait_until="networkidle")
-            m.locator("article.receipt [data-vault-save]").scroll_into_view_if_needed()
-            m.locator("article.receipt [data-vault-save]").tap()
+            m.locator("article.receipt [data-vault-save]").first.scroll_into_view_if_needed()
+            m.locator("article.receipt [data-vault-save]").first.tap()
             m.wait_for_timeout(250)
             m.goto(base + "/", wait_until="networkidle")
             m.wait_for_function("document.querySelectorAll('#vault-list .vault-item').length > 0", timeout=15_000)
@@ -154,13 +154,24 @@ def main() -> int:
             m.fill("#text", "공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아.")
             m.click("#sleuth-submit")
             m.wait_for_load_state("networkidle")
+            fold = m.evaluate("""() => {
+              const rec = document.querySelector('article.receipt');
+              const fa = document.querySelector('.fold-actions');
+              const head = document.querySelector('.site-head');
+              if (!rec || !fa) return null;
+              return {headerH: Math.round(head.getBoundingClientRect().height),
+                      receiptFirstBlockPx: Math.round(fa.getBoundingClientRect().bottom - rec.getBoundingClientRect().top),
+                      foldBottomInViewport: Math.round(fa.getBoundingClientRect().bottom),
+                      viewportH: window.innerHeight};
+            }""")
+            print("mobile first fold:", fold)
             m.screenshot(path=str(out / "mobile-03-receipt-top.png"))
             m.screenshot(path=str(out / "mobile-04-receipt-full.png"), full_page=True)
             overflow_receipt = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
 
             # mobile copy toast
-            m.locator('[data-copy="ask-r"]').scroll_into_view_if_needed()
-            m.locator('[data-copy="ask-r"]').tap()
+            m.locator('[data-copy="ask-r"]').first.scroll_into_view_if_needed()
+            m.locator('[data-copy="ask-r"]').first.tap()
             m.wait_for_timeout(250)
             print("mobile toast:", m.locator("#toast.show").count(), m.inner_text("#toast"))
             m.screenshot(path=str(out / "mobile-05-receipt-actions.png"))
