@@ -1,7 +1,7 @@
 {
-  "base": "http://127.0.0.1:8799",
-  "desktopReceiptUrl": "http://127.0.0.1:8799/r/eNoVjbEKglAYhfee4n8CMQz3IgeHtt4gGoIgIdrv4CBeKgdvaGhZBBk4GF6hoCfy_-87dB3POXzf6ZqWsqL71BjGsPLm7syBiWPZpumtd1sg4SMP8CVhulxs9GJbQPvSALxWyHOVxj2nDklXMwoSCh8wGlIuoc_-G78-0J1rizEYu4C8xYZR9sNbBlQIlQolEnoy_RNSzvoOG6lZUMdKiRKjArQW6BLQSdI5Nv7932Sj",
-  "desktopReplyUrl": "http://127.0.0.1:8799/r/eNoVi70NgzAQhVe5CagzngsXUSASBUqK2AhR4CCh6JK4QWIiv8cOHO33g_rNoWV0AtXdK6alqBOmVP6DscBnZszC0WB_5SNXYkH5zedzQWr4atE4a87BFP0Xq8etk5ID9YN7h7hVB0AuRIE?parent=eNoVjbEKglAYhfee4n8CMQz3IgeHtt4gGoIgIdrv4CBeKgdvaGhZBBk4GF6hoCfy_-87dB3POXzf6ZqWsqL71BjGsPLm7syBiWPZpumtd1sg4SMP8CVhulxs9GJbQPvSALxWyHOVxj2nDklXMwoSCh8wGlIuoc_-G78-0J1rizEYu4C8xYZR9sNbBlQIlQolEnoy_RNSzvoOG6lZUMdKiRKjArQW6BLQSdI5Nv7932Sj",
+  "base": "https://copypaste-sleuth.onrender.com",
+  "desktopReceiptUrl": "https://copypaste-sleuth.onrender.com/r/eNoVjbEKglAYhfee4n8CMQz3IgeHtt4gGoIgIdrv4CBeKgdvaGhZBBk4GF6hoCfy_-87dB3POXzf6ZqWsqL71BjGsPLm7syBiWPZpumtd1sg4SMP8CVhulxs9GJbQPvSALxWyHOVxj2nDklXMwoSCh8wGlIuoc_-G78-0J1rizEYu4C8xYZR9sNbBlQIlQolEnoy_RNSzvoOG6lZUMdKiRKjArQW6BLQSdI5Nv7932Sj",
+  "desktopReplyUrl": "https://copypaste-sleuth.onrender.com/r/eNoVi70NgzAQhVe5CagzngsXUSASBUqK2AhR4CCh6JK4QWIiv8cOHO33g_rNoWV0AtXdK6alqBOmVP6DscBnZszC0WB_5SNXYkH5zedzQWr4atE4a87BFP0Xq8etk5ID9YN7h7hVB0AuRIE?parent=eNoVjbEKglAYhfee4n8CMQz3IgeHtt4gGoIgIdrv4CBeKgdvaGhZBBk4GF6hoCfy_-87dB3POXzf6ZqWsqL71BjGsPLm7syBiWPZpumtd1sg4SMP8CVhulxs9GJbQPvSALxWyHOVxj2nDklXMwoSCh8wGlIuoc_-G78-0J1rizEYu4C8xYZR9sNbBlQIlQolEnoy_RNSzvoOG6lZUMdKiRKjArQW6BLQSdI5Nv7932Sj",
   "mobileHomeFold": {
     "viewportH": 844,
     "viewportW": 390,
@@ -36,8 +36,8 @@
     "autoVaultState": "이 기기 자동 보관 · 서버 전송 0 · 다음 2027-01-03(일) · 저장됨"
   },
   "mobileTouchTargetsReceipt": [],
-  "mobileReplyUrl": "http://127.0.0.1:8799/r/eNoVi70NgzAQhVe5CagzngsXUSASBUqK2AhR4CCh6JK4QWIiv8cOHO33g_rNoWV0AtXdK6alqBOmVP6DscBnZszC0WB_5SNXYkH5zedzQWr4atE4a87BFP0Xq8etk5ID9YN7h7hVB0AuRIE?parent=eNoVjbEKglAYhfee4n8CMQz3IgeHtt4gGoIgIdrv4CBeKgdvaGhZBBk4GF6hoCfy_-87dB3POXzf6ZqWsqL71BjGsPLm7syBiWPZpumtd1sg4SMP8CVhulxs9GJbQPvSALxWyHOVxj2nDklXMwoSCh8wGlIuoc_-G78-0J1rizEYu4C8xYZR9sNbBlQIlQolEnoy_RNSzvoOG6lZUMdKiRKjArQW6BLQSdI5Nv7932Sj",
-  "mobileEmptyMatchUrl": "http://127.0.0.1:8799/r/eNoBLQDS_-yYpOuKmCDsoJDsi6zsnYAg6rmA7LmY7LCM6rCc6rCAIOunm-yeiOyXiOyWtLMXHjY",
+  "mobileReplyUrl": "https://copypaste-sleuth.onrender.com/r/eNoVi70NgzAQhVe5CagzngsXUSASBUqK2AhR4CCh6JK4QWIiv8cOHO33g_rNoWV0AtXdK6alqBOmVP6DscBnZszC0WB_5SNXYkH5zedzQWr4atE4a87BFP0Xq8etk5ID9YN7h7hVB0AuRIE?parent=eNoVjbEKglAYhfee4n8CMQz3IgeHtt4gGoIgIdrv4CBeKgdvaGhZBBk4GF6hoCfy_-87dB3POXzf6ZqWsqL71BjGsPLm7syBiWPZpumtd1sg4SMP8CVhulxs9GJbQPvSALxWyHOVxj2nDklXMwoSCh8wGlIuoc_-G78-0J1rizEYu4C8xYZR9sNbBlQIlQolEnoy_RNSzvoOG6lZUMdKiRKjArQW6BLQSdI5Nv7932Sj",
+  "mobileEmptyMatchUrl": "https://copypaste-sleuth.onrender.com/r/eNoBLQDS_-yYpOuKmCDsoJDsi6zsnYAg6rmA7LmY7LCM6rCc6rCAIOunm-yeiOyXiOyWtLMXHjY",
   "mobileTouchTargetsHome": [],
   "mobileHomeOverflow": false,
   "jsErrors": []

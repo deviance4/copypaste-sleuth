@@ -60,7 +60,7 @@ python3 collector/collect.py --print-plan --v3 --only-questions   # 수집 계�
 3. **S3 새 사실 박기(역풍 0)** — 홈 티커·영수증 `합의 실측` 행·`/baseline` 상단 2행에 “6개 AI 인용 출처 0겹침 질문 99/100 · 1위 제각각 질문 14/100(대표 질문 제목만: 요즘 재밌는 게임 추천해 줘 / 러닝 입문자에게 좋은 러닝화는?) · 단점 0건 맹점 질문 30/100”. 1위 브랜드 6개 나열·표·쌍별 일치율 0.
 4. **S4 빈 결과·실패 안내 동선** — 매칭 0건 `/r/` 본문에 바로 입력하는 `[다시 붙여넣기]` 폼(`POST /sleuth`), `/?state=empty|slow|error` 배너, `/status#states` 절 + 실캡처 3장, 404·500·`/chat` 빈 파일 안내.
 5. **S5 디자인·모바일 증빙** — 라이브 재캡처 26장(모바일 780×1688 PNG 13장 + 데스크톱 1440×900 13장), README 상단 px 실측 6줄 + 캡처 4장, `/status#gallery` 정적 이미지 절(`/static/shots/` 6장).
-6. **S6 GenRank 연결·검색 노출** — 영수증 첫 폴드 수치 옆 `이 질문 실측 기준선 →` + `GenRank.com ↗`(+카테고리 Link) 클릭 링크, 영수증 푸터·`/status`에 `weekly-refresh.yml`·Actions #6·`refresh-log` 링크, `/question/{slug}` 100개 각각 고유 `title`·`description`·`og:image`·`canonical`(100/100, sitemap 104).
+6. **S6 GenRank 연결·검색 노출** — 영수증 첫 폴드 수치 옆 `이 질문 실측 기준선 →` + `GenRank.com ↗`(+카테고리 Link) 클릭 링크, 영수증 푸터·`/status`에 `weekly-refresh.yml`·Actions #6·`refresh-log` 링크, `/question/{slug}` 100개 각각 고유 `title`·`description`·`og:image`·`canonical`(100/100, sitemap 755 URL 중 질문 104).
 7. **S7 제출 초안** — `scratch/submit_v4/{desc.txt, ai.txt, 체크리스트.md}` (≤2,000자 / ≤500자).
 
 ## 상세 — 화면과 주소
@@ -114,7 +114,8 @@ seed/flips.seed.json 공개 응답·집계만 · tests/ test_sleuth · test_site
 - `GET /sample/1` → `200` · `<title>샘플 1 · 지인 카톡 — 공유기·러닝화 추천 — 복붙 감별소</title>` · `next-loop` 3단·미리보기
 - `GET /question/running-shoes-beginners-ko` → `200` · `<title>러닝 입문자에게 좋은 러닝화는? — 6표면 1위 6곳 분산 | 복붙 감별소</title>` · `og:image …/og/question-running-shoes-beginners-ko.png` · `canonical …/question/running-shoes-beginners-ko` · lead `6개 AI가 꼽은 1위가 6개 모두 다름`
 - `GET /question/gaming-best-general` → `200` · `<title>요즘 재밌는 게임 추천해 줘 — 6표면 1위 6곳 분산 | 복붙 감별소</title>` · `og:image …/og/question-gaming-best-general.png`
-- 질문 페이지 **100/100 고유 title·description·og:image·canonical** (중복 0) · `sitemap.xml` 질문 100 + 4 = 104 URL 전부 200
+- 질문 페이지 **100/100 고유 title·description·og:image·canonical** (중복 0) · `sitemap.xml` **755 URL** 전부 200 (질문 104 = 100질문 + overview 질문 4 · 카테고리 635 · 브랜드 6 · 샘플 3 · 샘플 영수증 3 · `/`·`/chat`·`/status`·`/baseline`)
+- **라이브 실캡처 26장 갱신**(2026-12-29 `--url https://copypaste-sleuth.onrender.com`) — 모바일 390×844 실측값 동일(입력창 top 195 · 검거하기 bottom 353 · 티커 bottom 503 · 영수증 next-loop bottom 824) · 가로 넘침 0 · 44px 미만 터치 0 · JS 오류 0 · 실측 JSON `docs/v4-metrics.json`
 - `POST /sleuth` 샘플 1 → `303 /r/{id}` → `200` · `data-auto-vault` · `다음 행동 — AI 맹점 채우기` · `이 질문 6개 AI 중 단점 1/6 · 가격 5/6 · 취향 0/6 · 용도 4/6`
 - `POST /sleuth` (`mode=reply&parent={id}`, 친구 답장) → `303 /r/{reply}?parent={id}` → `200` · “친구 답장 맹점 보강 확인” · “사실만 판독하며 복붙·이어붙임을 단정하지 않습니다.”
 - `GET /?state=empty|slow|error` → `200` · `GET /r/{매칭0건}` → `200` `[다시 붙여넣기]` 폼 · `GET /r/!!bad!!` → `404`
