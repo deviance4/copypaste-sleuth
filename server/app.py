@@ -277,19 +277,32 @@ class Handler(BaseHTTPRequestHandler):
                                    week=index.week, head_only=head_only)
         res = sleuth.analyze(index, text)
         week = index.week
-        body = render.receipt_page_body(res, week, state=state, site_url=site)
+        # v4 (S2): 친구 답장 맹점 보강 확인 — ?parent={원문 토큰}으로 원문 질문의 실측 조건 카운트와 나란히 판독
+        parent = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("parent", [""])[0] or "").strip()
+        parent_res = None
+        parent_token = None
+        if parent and parent != token:
+            ptext = sleuth.decode_receipt_id(parent)
+            if ptext is not None:
+                parent_res = sleuth.analyze(index, ptext)
+                parent_token = parent
+        body = render.receipt_page_body(res, week, state=state, site_url=site,
+                                        parent_res=parent_res, parent_token=parent_token)
         if res["matched_count"] > 0:
             key_brand = res["brands"][0]["name"]
             title = f"{res['stamp']['label']} {res['stamp']['score']}% · {key_brand} 추천 문장 검거 영수증 — 복붙 감별소"
         else:
             title = "매칭 0건 · 추천 문장 검거 영수증 — 복붙 감별소"
+        if parent_res is not None:
+            title = "친구 답장 맹점 보강 확인 · " + title
         o = res.get("origin") or {}
         v = res.get("verdict") or {}
         mult_txt = (f" · 실측 기준선 대비 {v['mult']:g}배 겹침" if v.get("mult") is not None else "")
         desc = (f"“{text[:64]}…” 원산지 감정 전표 — {o.get('stamp_label') or ''} {o.get('stamp_surface') or ''}"
                 f"{mult_txt} · 참고 순열 복붙 지수 {res['echo']}/100, {res['stamp']['label']}. "
                 f"되묻기 질문 3줄·동시 언급 대안 포함. 출처: GenRank.com · 측정 주 {week}.")
-        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/receipt-{token}.png", f"/r/{token}")
+        cpath = f"/r/{token}" + (f"?parent={parent_token}" if parent_token else "")
+        title, desc, og_path, cpath = self._state_meta_override(state, title, desc, f"/og/receipt-{token}.png", cpath)
         html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
                                  body=body, active="home", week=week, state=state, og_type="article")
         self._html(200, html, head_only=head_only, cache="public, max-age=300")
@@ -424,9 +437,15 @@ class Handler(BaseHTTPRequestHandler):
             form = urllib.parse.parse_qs(raw, keep_blank_values=True)
             text = (form.get("text", [""])[0] or "").replace("\r\n", "\n").replace("\r", "\n").strip()
             text = text[:sleuth.MAX_TEXT_LEN]
+            mode = (form.get("mode", [""])[0] or "").strip()
+            parent = (form.get("parent", [""])[0] or "").strip()
             if not text:
                 return self._redirect("/?state=empty", 303)
             token = sleuth.encode_receipt_id(text)
+            # v4 (S2): 친구 답장은 원문 영수증과 짝지어 303 → /r/{reply}?parent={original}
+            if mode == "reply" and parent and sleuth.decode_receipt_id(parent) is not None:
+                loc = f"/r/{token}?parent={urllib.parse.quote(parent, safe='')}"
+                return self._redirect(loc, 303)
             return self._redirect(f"/r/{token}", 303)
         except Exception:
             traceback.print_exc()
@@ -434,11 +453,13 @@ class Handler(BaseHTTPRequestHandler):
 
     # -------------------------------------------------------------- static
     def _serve_static(self, path: str, head_only: bool) -> None:
-        rel = path[len("/static/"):]
-        if ".." in rel or "/" in rel or "\\" in rel:
+        rel = urllib.parse.unquote(path[len("/static/"):]).lstrip("/")
+        parts = [x for x in rel.split("/") if x]
+        if not parts or ".." in parts or "\\" in rel:
             return self._send(404, b"not found", "text/plain; charset=utf-8", cache="no-store")
-        f = STATIC_DIR / rel
-        if not f.is_file():
+        base = STATIC_DIR.resolve()
+        f = (base / rel).resolve()
+        if base not in f.parents or not f.is_file():
             return self._send(404, b"not found", "text/plain; charset=utf-8", cache="no-store")
         ctype = MIME.get(f.suffix, "application/octet-stream")
         self._send(200, f.read_bytes(), ctype, cache="public, max-age=300", head_only=head_only)

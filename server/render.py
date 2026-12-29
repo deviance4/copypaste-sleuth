@@ -33,6 +33,25 @@ SITE_NAME = "복붙 감별소"
 HOOK = "친구가 카톡으로 보낸 그 추천, AI 복붙임?"
 WEEK = "2026-12-27"  # 기본값 — 페이지 렌더 시 시드의 측정 주로 덮어쓴다
 
+# v4 (S6): weekly auto-refresh evidence links shown next to the numbers
+WORKFLOW_URL = "https://github.com/deviance4/copypaste-sleuth/blob/main/.github/workflows/weekly-refresh.yml"
+ACTIONS_URL = "https://github.com/deviance4/copypaste-sleuth/actions/runs/52204765314"
+REFRESH_LOG_URL = "https://github.com/deviance4/copypaste-sleuth/blob/main/docs/refresh-log.md"
+# v4 (S5): static live captures served from /static/shots/ and shown on /status#gallery
+GALLERY_SHOTS = (
+    ("mobile-00-home-first-fold.png", "모바일 390×844 첫 화면 — 설명 블록 0 · 질문 1줄+행동 1줄 → 입력창 → 검거하기 → 샘플 4칩 → 실측 티커"),
+    ("mobile-03-receipt-top.png", "모바일 390×844 영수증 첫 폴드 — 원산지 도장·배수·AI 맹점·근거 3행 → 다음 행동 3단(AI 맹점 채우기)"),
+    ("mobile-04-reply-check.png", "모바일 390×844 친구 답장 맹점 보강 확인 — 단점·가격·취향·용도 있음/없음 나란히(사실만)"),
+    ("mobile-06-empty-match.png", "모바일 390×844 매칭 0건 빈 결과 — 샘플로 보기 + 바로 입력하는 다시 붙여넣기 폼"),
+    ("desktop-07-state-error.png", "데스크톱 1440×900 오류 폴백 — SQLite 오류 배너 + 공개 시드 폴백"),
+    ("desktop-08-state-empty.png", "데스크톱 1440×900 빈 결과 상태 — ?state=empty 배너"),
+)
+STATE_SHOTS = (
+    ("desktop-08-state-empty.png", "빈 결과 상태 (?state=empty) — ‘빈 결과 상태’ 배너"),
+    ("desktop-07-state-error.png", "오류 폴백 (?state=error) — ‘오류 배너 · SQLite 폴백’ 배너"),
+    ("mobile-06-empty-match.png", "매칭 0건 영수증 — ‘매칭된 브랜드가 없어요’ + [샘플로 보기] + [다시 붙여넣기] 폼"),
+)
+
 
 def esc(value) -> str:
     return html.escape("" if value is None else str(value), quote=True)
@@ -214,6 +233,11 @@ def empty_match_block(uid: str = "empty") -> str:
     <a class="btn" href="/sample/2">2. 협찬 의심 블로그</a>
     <a class="btn" href="/sample/3">3. 대행사 사내 툴 제안서</a>
   </div>
+  <form class="empty-form" method="post" action="/sleuth" aria-label="다시 붙여넣기">
+    <label class="form-label" for="text-{esc(uid)}"><strong>다시 붙여넣기</strong> — 브랜드 이름이 들어간 추천 문장을 여기에 바로 넣어 보세요</label>
+    <textarea id="text-{esc(uid)}" name="text" rows="2" maxlength="600" required placeholder="받은 추천 문장을 그대로 붙여넣기"></textarea>
+    <button type="submit" class="btn btn-primary">다시 검거하기</button>
+  </form>
 </section>"""
 
 
@@ -366,7 +390,7 @@ def _ai_excerpt_html(res: dict, week: str) -> str:
 
 def _actions_html(res: dict, *, week: str, receipt_url: str, receipt_id: str, uid: str,
                   show_open: bool = True) -> str:
-    qs = res["follow_ups"]
+    qs = (res.get("blind_ask") or {}).get("lines") or res["follow_ups"]
     ask_ol = "".join(f"<li>{esc(q)}</li>" for q in qs)
     ask_plain = "\n".join(f"{i + 1}. {q}" for i, q in enumerate(qs))
     alts_html = ""
@@ -465,14 +489,111 @@ def _origin_stamp_class(origin: dict) -> str:
             "exclusive": "stamp-origin-exclusive"}.get((origin or {}).get("tier"), "stamp-none")
 
 
-def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
-    """v3 첫 폴드: 원산지 도장 + 기준선 배수 판정 1줄 + AI 맹점 1줄 + 전표 근거 3행 + 행동 1줄."""
+def _next_loop_html(res: dict, *, week: str, receipt_id: str, uid: str, is_sample: bool) -> str:
+    """v4 (S2) 영수증 첫 폴드의 「다음 행동 — AI 맹점 채우기」 3단 루프 (모바일 첫 폴드 예산 안)."""
+    ask = res.get("blind_ask") or {}
+    lines = ask.get("lines") or res.get("follow_ups") or []
+    basis = ask.get("basis") or ""
+    ask_plain = "\n".join(f"{i + 1}. {q}" for i, q in enumerate(lines))
+    basis_html = f'<p class="loop-basis">{esc(basis)}</p>' if basis else ""
+    nri = next_refresh_info(week)
+    if is_sample:
+        step3 = (f'<li class="loop-step"><span class="step-n" aria-hidden="true">3</span><div class="loop-step-body">'
+                 f'<p class="loop-step-title">매주 일요일 재검거 — 다음 측정 주 {esc(nri["next_week_ko"])} ({esc(nri["dday"])})</p>'
+                 f'<p class="loop-sub">샘플 영수증은 자동 보관 제외 — 내 문장 <span class="mono">/r/</span> 영수증은 이 기기 검거함에 자동 보관</p>'
+                 f'<div class="loop-btns"><a class="btn btn-sm" href="/watch/{esc(receipt_id)}.ics" download="copypaste-sleuth-weekly.ics">일요일 재검거 알림(.ics)</a></div>'
+                 f'</div></li>')
+    else:
+        step3 = (f'<li class="loop-step"><span class="step-n" aria-hidden="true">3</span><div class="loop-step-body">'
+                 f'<p class="loop-step-title">자동 보관됨 · 일요일 재검거 ({esc(nri["dday"])})</p>'
+                 f'<p class="loop-sub" id="auto-vault-state">이 기기 자동 보관 · 서버 전송 0 · 다음 {esc(nri["next_week_ko"])} <span id="auto-vault-note"></span></p>'
+                 f'<div class="loop-btns"><a class="btn btn-sm" href="/watch/{esc(receipt_id)}.ics" download="copypaste-sleuth-weekly.ics">재검거 알림(.ics)</a>'
+                 f'<button type="button" class="btn btn-sm" data-vault-remove="{esc(receipt_id)}">보관 빼기</button></div>'
+                 f'</div></li>')
+    return f"""
+  <div class="fold-actions" role="group" aria-label="다음 행동 — AI 맹점 채우기">
+    <div class="next-loop">
+      <p class="next-loop-head">다음 행동 — AI 맹점 채우기</p>
+      <ol class="loop-steps">
+        <li class="loop-step"><span class="step-n" aria-hidden="true">1</span><div class="loop-step-body">
+          <p class="loop-step-title">AI가 빠뜨린 조건 되묻기 — 3줄 질문 복사</p>
+          {basis_html}
+          <textarea id="blind-ask-{esc(uid)}" class="copy-src" readonly hidden>{esc(ask_plain)}</textarea>
+          <button type="button" class="btn btn-primary btn-big btn-block" data-copy="blind-ask-{esc(uid)}" data-open-reply="1" data-toast="AI 맹점 되묻기 3줄을 복사했습니다">AI 맹점 되묻기 3줄 복사</button>
+        </div></li>
+        <li class="loop-step"><span class="step-n" aria-hidden="true">2</span><div class="loop-step-body">
+          <details class="reply-check">
+            <summary>친구 답장 붙여넣기 — 맹점 보강 확인</summary>
+            <form method="post" action="/sleuth" class="reply-form">
+              <input type="hidden" name="mode" value="reply">
+              <input type="hidden" name="parent" value="{esc(receipt_id)}">
+              <label class="sr-only" for="reply-{esc(uid)}">친구 답장</label>
+              <textarea id="reply-{esc(uid)}" name="text" rows="2" maxlength="600" required placeholder="친구 답장을 그대로 붙여넣기"></textarea>
+              <button type="submit" class="btn">맹점 보강 확인</button>
+            </form>
+          </details>
+        </div></li>
+        {step3}
+      </ol>
+    </div>
+  </div>"""
+
+
+def _reply_verify_html(reply_check: dict, parent_token: str) -> str:
+    """v4 (S2): 친구 답장 맹점 보강 확인 — 사실만 나란히 적는다(복붙·이어붙임 단정 0)."""
+    rc = reply_check or {}
+    reply = rc.get("reply") or {}
+    ai = rc.get("ai") or {}
+    n = rc.get("n_answers") or 0
+    q_txt = rc.get("question") or ""
+    label = {"blind": "단점·주의", "price": "가격·예산", "taste": "취향", "use": "용도"}
+    rows = []
+    for k in ("blind", "price", "taste", "use"):
+        has = bool(reply.get(k))
+        ai_v = ai.get(k)
+        ai_txt = f"이 질문 AI {ai_v}/{n}" if (ai_v is not None and n) else "이 질문 AI 기록 없음"
+        rows.append(
+            f'<li><span class="ledger-k">{esc(label[k])}</span><span class="ledger-dots" aria-hidden="true"></span>'
+            f'<span class="ledger-v">답장 {"있음" if has else "없음"} · {esc(ai_txt)}</span></li>')
+    filled = [label[k] for k in ("blind", "price", "taste", "use") if reply.get(k)]
+    missing = [label[k] for k in ("blind", "price", "taste", "use") if not reply.get(k)]
+    if rc.get("available") and q_txt:
+        lead = (f'원래 문장이 가리킨 질문 ‘{esc(q_txt)}’ 기준 — 친구 답장에 AI가 빠뜨린 조건이 들어갔는지 '
+                '사실만 나란히 적었어요.')
+    else:
+        lead = '원래 문장의 질문을 특정하지 못해 AI 조건 카운트 없이, 친구 답장에 들어간 조건 단어만 적었어요.'
+    filled_txt = (" · ".join(filled) + " 있음") if filled else "없음"
+    missing_txt = (" · ".join(missing) + " 없음") if missing else "없음 (네 가지 조건 모두 들어감)"
+    origin_html = ""
+    if rc.get("origin_available"):
+        origin_html = (f'<p class="reply-origin"><strong>답장 원산지 지문</strong>: '
+                       f'{esc(rc.get("origin_label") or "")}'
+                       + (f' — {esc(rc.get("origin_evidence") or "")}' if rc.get("origin_evidence") else "")
+                       + '</p>')
+    back = (f'<p class="reply-back"><a href="/r/{esc(parent_token)}">← 원래 문장 영수증으로</a></p>'
+            if parent_token else "")
+    return f"""
+  <section class="reply-verify" aria-label="친구 답장 맹점 보강 확인">
+    {back}
+    <h2 class="reply-title">친구 답장 맹점 보강 확인</h2>
+    <p class="reply-lead">{lead}</p>
+    <ul class="ledger reply-ledger">{''.join(rows)}</ul>
+    <p class="reply-facts"><strong>답장이 채운 조건</strong> {esc(filled_txt)}<br><strong>답장에 없는 조건</strong> {esc(missing_txt)}</p>
+    {origin_html}
+    <p class="reply-fixed">사실만 판독하며 복붙·이어붙임을 단정하지 않습니다.</p>
+  </section>"""
+
+
+def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str, is_sample: bool = False) -> str:
+    """v4 첫 폴드: 원산지 도장 + 기준선 배수 판정 1줄(GenRank 링크 옆) + AI 맹점 1줄 + 전표 근거 3행 + 다음 행동 3단(AI 맹점 채우기)."""
     stamp = res.get("stamp") or {}
     verdict = res.get("verdict") or {}
     origin = res.get("origin") or {}
     blind = res.get("blindspot") or {}
     corpus = res.get("corpus") or {}
     echo = res.get("echo", 0)
+    f_all_diff = corpus.get("top1_all_different_count")
+    n_q = corpus.get("n_questions") or 0
     o_label = origin.get("stamp_label") or "지문 미검출"
     o_surface = origin.get("stamp_surface") or ""
     if verdict.get("available") and verdict.get("mult") is not None:
@@ -506,7 +627,9 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
         except (TypeError, ValueError):
             hist = {}
         distinct = next(iter(hist.keys()), None)
-        if distinct == "1":
+        if distinct == "6":
+            agree_txt = "이 질문 6개 AI가 꼽은 1위 6개 모두 다름"
+        elif distinct == "1":
             agree_txt = "이 질문 6표면 1위 모두 일치"
         elif distinct:
             agree_txt = f"이 질문 {distinct}개 표면이 서로 다른 1위"
@@ -516,11 +639,13 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
             cit_txt = "공통 인용 도메인 0개"
         else:
             cit_txt = f"공통 인용 도메인 {qs.get('cit_intersection', 0)}개"
-        c_val = f"{agree_txt} · {cit_txt}"
+        all_diff_txt = (f" · 전체 1위 제각각 {f_all_diff}/{n_q}" if f_all_diff is not None else "")
+        c_val = f"{agree_txt} · {cit_txt}{all_diff_txt}"
     else:
         c_val = (f"전체 6표면 1위 완전 합의 {pct_round(verdict.get('top1_unanimous_rate', corpus.get('top1_unanimous_rate')))}"
                  f" · 공통 인용 도메인 0개 질문 {verdict.get('cit_zero_questions', corpus.get('cit_zero_questions'))}"
-                 f"/{verdict.get('cit_questions', corpus.get('cit_questions'))}")
+                 f"/{verdict.get('cit_questions', corpus.get('cit_questions'))}"
+                 + (f" · 1위 제각각 {f_all_diff}/{n_q}" if f_all_diff is not None else ""))
     brands = res.get("brands") or []
     moved = sum(1 for b in brands if (b.get("movement") or {}).get("flip") or (b.get("movement") or {}).get("shift"))
     s_val = (f"적출 브랜드 {moved}/{len(brands)}곳 이번 주 순위 변동"
@@ -536,18 +661,21 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
     payload = sleuth_mod.vault_payload({**res, "id": receipt_id})
     vault_json = esc(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
     verdict_slug = verdict.get("question_slug")
-    q_links = (f'<p class="verdict-links"><a href="/question/{esc(verdict_slug)}">이 질문 실측 기준선 →</a></p>'
-               if verdict_slug else "")
+    verdict_cat = verdict.get("category_key")
+    q_links = ""
+    if verdict_slug:
+        ext_q = _ext(genrank_question_url(verdict_slug), "GenRank.com ↗")
+        ext_c = _ext(genrank_category_url(verdict_cat), "GenRank.com 카테고리 ↗") if verdict_cat else ""
+        q_links = (f'<p class="verdict-links"><a href="/question/{esc(verdict_slug)}">이 질문 실측 기준선 →</a> '
+                   f'{ext_q} <span class="ext-cat">{ext_c}</span></p>')
+    elif verdict.get("available") and verdict_cat:
+        q_links = (f'<p class="verdict-links">{_ext(genrank_category_url(verdict_cat), "GenRank.com 카테고리 ↗")}</p>')
     legacy_score = (f'<details class="legacy-score"><summary>참고 지수 펼치기</summary>'
                     f'<p class="stamp-summary"><span class="mono">참고 순열 복붙 지수 {echo}/100 · '
                     f'{esc(stamp.get("label"))}</span></p>'
                     f'<p class="legacy-note">기존 v2 추정 지수(0–100, 공식 GenRank 점수 아님) — '
                     f'이 영수증의 주인공 판정은 위 원산지 도장과 실측 기준선 배수입니다.</p></details>')
-    actions = f"""
-  <div class="fold-actions" role="group" aria-label="바로 할 일">
-    <button type="button" class="btn btn-primary btn-sm" data-vault-save data-vault="{vault_json}" data-toast="검거함에 보관했습니다 — 첫 화면 내 검거함에서 다시 볼 수 있어요">검거함 저장 · 일요일 재검거</button>
-    <button type="button" class="btn btn-sm" data-copy="ask-{esc(uid)}" data-toast="되묻기 질문 3줄을 복사했습니다">되묻기 3줄 복사</button>
-  </div>"""
+    actions = _next_loop_html(res, week=week, receipt_id=receipt_id, uid=uid, is_sample=is_sample)
     return f"""
   <div class="stamp-row origin-row">
     <div class="stamp origin-stamp {_origin_stamp_class(origin)}" role="img" aria-label="원산지 판정 도장: {esc(o_label)} {esc(o_surface)}">
@@ -566,25 +694,44 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str) -> str:
   {legacy_score}"""
 
 
+def _receipt_refresh_html(week: str) -> str:
+    nri = next_refresh_info(week)
+    return (f'<p class="refresh-line mono">측정 주 {esc(week)} · 매주 일 02:00 KST 자동 갱신(GitHub Actions #6) · '
+            f'다음 {esc(nri["refresh_at"])} ({esc(nri["dday"])})</p>'
+            f'<p class="refresh-links"><a href="{esc(WORKFLOW_URL)}" target="_blank" rel="noopener">weekly-refresh.yml ↗</a> · '
+            f'<a href="{esc(ACTIONS_URL)}" target="_blank" rel="noopener">Actions #6 성공 ↗</a> · '
+            f'<a href="{esc(REFRESH_LOG_URL)}" target="_blank" rel="noopener">refresh-log ↗</a></p>')
+
+
 def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample: bool = False,
-                 sample: dict | None = None, show_open_link: bool = True) -> str:
-    """검거 영수증 한 장 (v3: 원산지 포렌식 전표). res 는 sleuth.analyze() 결과."""
+                 sample: dict | None = None, show_open_link: bool = True,
+                 reply_check: dict | None = None, parent_token: str | None = None) -> str:
+    """검거 영수증 한 장 (v4: 원산지 포렌식 전표 + AI 맹점 채우기 3단 루프 + 자동 보관). res 는 sleuth.analyze() 결과."""
     rid = res.get("id") or ""
     short = rid[:8] if rid else "sample"
     stamp = res["stamp"]
+    auto_attr = ""
+    if not is_sample and rid and res.get("matched_count", 0) > 0:
+        payload = sleuth_mod.vault_payload({**res, "id": rid})
+        auto_attr = f' data-auto-vault="{esc(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))}"'
+    reply_html = _reply_verify_html(reply_check, parent_token or "") if reply_check is not None else ""
     if res["matched_count"] == 0:
         return f"""
-<article class="receipt receipt-empty" id="{esc(uid)}" aria-label="검거 영수증 — 매칭 0건">
+<article class="receipt receipt-empty" id="{esc(uid)}" aria-label="검거 영수증 — 매칭 0건"{auto_attr}>
   <header class="receipt-top">
     <p class="receipt-brand">복붙 감별소 <span>원산지 감정 전표</span></p>
     <p class="receipt-meta mono">NO. {esc(short)} · 감정 전표 #0847 · 측정 주 {esc(week)} · 출처: GenRank.com</p>
   </header>
   <hr class="dash">
+  {reply_html}
   <section class="receipt-quote">
     <p class="receipt-label">붙여넣은 문장</p>
     <p class="quote-text">{esc_nl(res["text"])}</p>
   </section>
   {empty_match_block(uid + "-empty")}
+  <footer class="receipt-foot">
+    {_receipt_refresh_html(week)}
+  </footer>
 </article>"""
 
     origin = res.get("origin") or {}
@@ -596,7 +743,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
                        f'<a href="/sample/{sample["n"]}">이 샘플만 따로 열기 →</a></p>')
     qid = f"quote-expand-{uid}"
     return f"""
-<article class="receipt" id="{esc(uid)}" aria-label="원산지 감정 전표 — {esc(origin.get('stamp_label') or stamp['label'])}">
+<article class="receipt" id="{esc(uid)}" aria-label="원산지 감정 전표 — {esc(origin.get('stamp_label') or stamp['label'])}"{auto_attr}>
   <div class="receipt-tear" aria-hidden="true"></div>
   <header class="receipt-top">
     <p class="receipt-brand">복붙 감별소 <span>원산지 감정 전표</span></p>
@@ -604,6 +751,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     {sample_note}
   </header>
   <hr class="dash">
+  {reply_html}
   <section class="receipt-quote{' quote-long' if len(res['text']) > 96 else ''}" aria-label="붙여넣은 문장">
     <p class="receipt-label">붙여넣은 문장 <span class="label-sub">형광펜 = GenRank.com 순위에 기록된 브랜드</span></p>
     <input type="checkbox" id="{esc(qid)}" class="quote-toggle" hidden>
@@ -611,7 +759,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     <label class="quote-expand" for="{esc(qid)}" data-open="전체 보기" data-close="접기"></label>
     <p class="quote-count mono">적출 브랜드 {res["matched_count"]}곳 · 형광펜 {len(res["matches"])}곳</p>
   </section>
-  {_v3_top_block(res, week=week, receipt_id=rid, uid=uid)}
+  {_v3_top_block(res, week=week, receipt_id=rid, uid=uid, is_sample=is_sample)}
   <hr class="dash">
   {_ai_excerpt_html(res, week)}
   <hr class="dash">
@@ -641,6 +789,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
   {_actions_html(res, week=week, receipt_url=receipt_url, receipt_id=rid, uid=uid, show_open=show_open_link)}
   {_fineprint_html(week)}
   <footer class="receipt-foot">
+    {_receipt_refresh_html(week)}
     {barcode_svg(rid or res["text"])}
     <p class="mono">복붙 감별소 · 출처: GenRank.com · 측정 주 {esc(week)}</p>
   </footer>
@@ -691,19 +840,18 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
   </ul>
   <p class="baseline-link"><a href="/baseline">감별 기준선 전표 전체 보기 →</a> <span class="src">출처: GenRank.com · 측정 주 {esc(week)} · {f.get('n_questions')}질문 {f.get('n_responses')}응답</span></p>
 </section>"""
+    ticker = f"""
+<p class="fact-ticker"><a href="/baseline">같은 질문에 6개 AI가 겹쳐 인용한 출처는 {f.get('cit_zero_questions')}/{f.get('cit_questions')} 질문에서 0곳 — <mark class="hl">‘AI가 다 추천한다’는 말은 실측상 성립하지 않습니다</mark> · 1위가 6개 다 다른 질문 {f.get('top1_all_different_count')}/{f.get('n_questions')} · 단점을 한 곳도 안 꺼낸 질문 {f.get('blindspot_zero_questions')}/{f.get('n_questions')} →</a></p>"""
     return f"""
 <section class="hook">
-  <p class="hook-kicker mono">6개 AI 실측 기준선 · 문장 원산지 포렌식</p>
   <h1 class="hook-title">친구가 카톡으로 보낸 그 추천, <span class="mark">어느 AI가 쓴 문장일까?</span></h1>
-  <p class="hook-sub">6개 AI 실제 답변 실측 기준선과 표면 지문으로 원산지·출처 성격·AI 맹점을 감정해 감열지 <strong>영수증</strong>으로 찍어드립니다. 출처: GenRank.com · 측정 주 {esc(week)}.</p>
+  <p class="hook-action">추천 문장 붙여넣기 → AI 출처·맹점 영수증 3초</p>
 </section>
-
-{mode_tabs}
 
 <form class="sleuth-form" method="post" action="/sleuth" id="sleuth-form" aria-label="추천 문장 검거">
   <label class="sr-only" for="text">추천 문장</label>
   <textarea id="text" name="text" rows="2" maxlength="600" required
-    placeholder="예) 요즘 공유기는 ipTIME BE3600plus가 좋대. 커피는 스타벅스가 낫고."></textarea>
+    placeholder="받은 추천 문장을 그대로 붙여넣기"></textarea>
   <div class="form-row">
     <button type="submit" class="btn btn-primary btn-big" id="sleuth-submit">검거하기</button>
     <span class="form-hint mono" id="char-count">0/600 · 서버 저장 안 함</span>
@@ -714,8 +862,10 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
 <nav class="sample-tabs" aria-label="1초 샘플 체험">
   <span class="sample-tabs-label">1초 샘플 체험</span>
   {tabs}
-  <a class="sample-tab sample-chat" href="/chat#sample">샘플 단톡방 .txt 1초 체험</a>
+  <a class="sample-tab sample-chat" href="/chat#sample" title="카톡 대화방 .txt 통째 검거 · 로컬 0B" aria-label="카톡 대화방 .txt 통째 검거 · 로컬 0B">샘플 단톡방 .txt 1초 체험</a>
 </nav>
+
+{ticker}
 
 {empty}
 
@@ -727,8 +877,12 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
 
 {baseline_teaser}
 
+{mode_tabs}
+
 <section class="how" id="how" aria-labelledby="how-h">
+  <p class="hook-kicker mono">6개 AI 실측 기준선 · 문장 원산지 포렌식</p>
   <h2 id="how-h">검거 영수증은 이렇게 나옵니다</h2>
+  <p class="hook-sub how-intro">6개 AI 실제 답변 실측 기준선과 표면 지문으로 원산지·출처 성격·AI 맹점을 감정해 감열지 <strong>영수증</strong>으로 찍어드립니다. 출처: GenRank.com · 측정 주 {esc(week)}.</p>
   <ol class="how-list">
     <li><strong>원산지 포렌식 — 도장·판정 1줄</strong> — 붙여넣은 문장의 브랜드가 GenRank.com AI 추천 순위와 겹치는 정도(이 문장 A%)를 그 질문의 실측 기준선(6표면 TOP3 Jaccard 평균 B%)과 비교해 <strong>배수</strong>로 보여주고, 3단 표면 지문(하드 → 복합 양식 → 단일 표면 독점 브랜드)으로 원산지를 확정/유력/참고 등급으로 찍습니다. 지문 일치는 원산지 추정 신호이며 복붙 여부를 판정하지 않습니다.</li>
     <li><strong>AI 맹점 경보 1줄</strong> — 매칭된 질문의 6표면 답변 중 단점·주의·아쉬·한계·부족을 언급한 표면 수를 실측 카운트로만 표시합니다. 없는 단점을 지어내지 않고, 0건이면 전체 평균과 함께 “내 예산·용도는 묻지 않은 추천”이라고 알려줍니다.</li>
@@ -801,17 +955,27 @@ def sample_page_body(sample: dict, res: dict, week: str, site_url: str = "") -> 
 </article>"""
 
 
-def receipt_page_body(res: dict, week: str, state: str = "", site_url: str = "") -> str:
+def receipt_page_body(res: dict, week: str, state: str = "", site_url: str = "",
+                       parent_res: dict | None = None, parent_token: str | None = None) -> str:
     rid = res.get("id") or ""
     url = f"{(site_url or '').rstrip('/')}/r/{rid}"
+    reply_check = None
+    if parent_res is not None and parent_token:
+        reply_check = sleuth_mod.reply_condition_check(res.get("text") or "", parent_res.get("conditions") or {})
+        o = res.get("origin") or {}
+        reply_check["origin_available"] = bool(o.get("available"))
+        reply_check["origin_label"] = f"{o.get('stamp_label') or ''} {o.get('stamp_surface') or ''}".strip()
+        reply_check["origin_evidence"] = (o.get("evidence") or [""])[0] if o.get("available") else ""
     if state == "empty":
         rec = receipt_html({**res, "matched_count": 0, "stamp": {"kind": "none", "label": "판별 불가", "score": 0, "css": "stamp-none"}},
-                           week=week, receipt_url=url, uid="r")
+                           week=week, receipt_url=url, uid="r", reply_check=reply_check, parent_token=parent_token)
     else:
-        rec = receipt_html(res, week=week, receipt_url=url, uid="r", show_open_link=False)
+        rec = receipt_html(res, week=week, receipt_url=url, uid="r", show_open_link=False,
+                           reply_check=reply_check, parent_token=parent_token)
     empty_hit = res["matched_count"] == 0 or state == "empty"
     bar_mid = ('<span class="topbar-title">검거 영수증 · 매칭 0건</span>' if empty_hit
-               else '<span class="topbar-title">검거 영수증</span>')
+               else ('<span class="topbar-title">친구 답장 맹점 보강 확인 · 검거 영수증</span>' if reply_check is not None
+                     else '<span class="topbar-title">검거 영수증</span>'))
     img_link = ('' if empty_hit else
                 f'<a class="topbar-link" href="/og/receipt-{esc(rid)}.png" download="copypaste-sleuth-receipt.png">PNG 저장</a>')
     return f"""
@@ -1022,6 +1186,9 @@ def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
     if distinct == "1":
         agree = "6표면 1위 모두 일치"
         agree_short = "1위 일치"
+    elif distinct == "6":
+        agree = "6개 AI가 꼽은 1위가 6개 모두 다름"
+        agree_short = "1위 6곳 분산"
     elif distinct:
         agree = f"{distinct}개 표면이 서로 다른 1위"
         agree_short = f"1위 {distinct}곳 분산"
@@ -1050,6 +1217,12 @@ def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
   </section>"""
     blind_txt = ("단점·주의 언급 0/6표면" if blind_k == 0
                  else (f"단점·주의 언급 {blind_k}표면" if blind_k is not None else "맹점 기록 없음"))
+    cond_row = ""
+    if baseline.get("cond_blind_n") is not None:
+        nn = int(baseline.get("n_answers") or n_surf or 0)
+        cond_row = (f'<li><span class="ledger-k">조건 언급</span><span class="ledger-dots" aria-hidden="true"></span>'
+                    f'<span class="ledger-v">단점·주의 {baseline.get("cond_blind_n")}/{nn} · 가격 {baseline.get("cond_price_n")}/{nn} · '
+                    f'취향 {baseline.get("cond_taste_n")}/{nn} · 용도 {baseline.get("cond_use_n")}/{nn}</span></li>')
     maj_txt = ""
     if baseline.get("top1_majority4"):
         _fq = index.findings or {}
@@ -1069,6 +1242,7 @@ def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
       <li><span class="ledger-k">표면 TOP3 겹침</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">표면 간 겹침(Jaccard) 평균 {pct_round(jac)} · 단일 표면 전용 {pct_round(single_share)}</span></li>
       <li><span class="ledger-k">인용 도메인</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">공통 {cit_inter}개 · 합집합 {cit_union}개</span></li>
       <li><span class="ledger-k">AI 맹점</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(blind_txt)}</span></li>
+      {cond_row}
     </ul>
     <p class="src">출처: GenRank.com · 측정 주 {esc(week)} · {esc(q_text)}</p>
   </section>
@@ -1102,34 +1276,49 @@ def baseline_body(index, week: str) -> str:
     rates = f.get("blindspot_rates") or {}
     def tr(term):
         return pct_round((rates.get(term) or {}).get("rate", 0.0))
+    # v4 (S3): 통념 반박 2행 — 인용 출처 0겹침 · 1위 제각각 (대표 질문 제목만, 1위 브랜드 나열 0)
+    all_diff_qs = f.get("top1_all_different_questions") or []
+    rep_slugs = ex.get("top1_all_different_examples") or [q["slug"] for q in all_diff_qs[:2]]
+    rep_qs = [q for q in all_diff_qs if q["slug"] in rep_slugs][:2]
+    ex_txt = " · ".join(f"‘{q['question']}’" for q in rep_qs)
+    rep_links = " ".join(qlink(q["slug"]) for q in rep_qs)
     rows = [
-        ("① 6표면 1위 완전 합의",
+        ("① 6개 AI 인용 출처 0겹침 질문",
+         f"{f.get('cit_zero_questions')}/{f.get('cit_questions')} ({pct_round(f.get('cit_zero_rate'))})"
+         f" · 질문당 인용 도메인 합집합 평균 {f.get('cit_union_mean', 0):g}개",
+         qlink(ex.get("cit_zero_question"))),
+        ("② 6개 AI 1위 제각각 질문",
+         f"{f.get('top1_all_different_count')}/{f.get('n_questions')} ({pct_round(f.get('top1_all_different_rate'))})"
+         f" · 6표면 완전 합의 {f.get('top1_unanimous_count')}/{f.get('n_questions')}"
+         + (f" · 예: {ex_txt}" if ex_txt else ""),
+         rep_links),
+        ("③ 6표면 1위 완전 합의",
          f"{pct_round(f.get('top1_unanimous_rate'))} ({f.get('top1_unanimous_count')}/{f.get('n_questions')})"
          f" · 4곳 이상 합의(완전 합의 포함) {pct_round(f.get('top1_majority4_rate'))} ({f.get('top1_majority4_count')})"
          f" · 합의조차 없는 질문 {pct_round(f.get('no_majority_rate'))} ({f.get('no_majority_count')})",
          qlink(ex.get("unanimous_question"))),
-        ("② 6표면 공통 인용 도메인",
+        ("④ 6표면 공통 인용 도메인",
          f"0개인 질문 {f.get('cit_zero_questions')}/{f.get('cit_questions')} ({pct_round(f.get('cit_zero_rate'))})"
          f" · 질문당 인용 도메인 합집합 평균 {f.get('cit_union_mean', 0):g}개",
          qlink(ex.get("cit_zero_question"))),
-        ("③ 한 표면에만 오른 TOP3 브랜드",
+        ("⑤ 한 표면에만 오른 TOP3 브랜드",
          f"{pct_round(f.get('top3_single_surface_share'))} ({f.get('top3_single_count')}/{f.get('top3_slots')})"
          f" · 완전 응답 질문 {f.get('top3_complete_questions')}개 기준 · TOP3 Jaccard 평균 {pct_round(f.get('top3_jaccard_mean'))}",
          exc_link),
-        ("④ 인용 URL 제목 중 리스트클",
+        ("⑥ 인용 URL 제목 중 리스트클",
          f"{pct_round(f.get('listcle_share'))} ({f.get('listcle_count')}/{f.get('listcle_total')})"
          " — best·top·추천·순위·비교가 들어간 제목",
          cat_link + cat_ext),
-        ("⑤ 도메인 점유 · 전 카테고리 등장",
+        ("⑦ 도메인 점유 · 전 카테고리 등장",
          f"상위 10개 도메인 점유 {pct_round(f.get('top10_domain_share'))} (도메인 {f.get('domain_count')}개)"
          f" · {', '.join(f.get('all_categories_domains') or []) or '—'} — {f.get('n_categories')}개 카테고리 전부",
          '<a href="/status">데이터 출처·상태 →</a>'),
-        ("⑥ 단점·주의 언급 답변",
+        ("⑧ 단점·주의 언급 답변",
          f"단점·주의·아쉬·한계·부족 합계 {pct_round(f.get('blindspot_any_rate'))} ({f.get('n_responses')}답변)"
          f" · 단점 {tr('단점')} · 주의 {tr('주의')}"
          f" · 단점 언급 0/6표면 맹점 질문 {f.get('blindspot_zero_questions')}/{f.get('n_questions')} ({pct_round(f.get('blindspot_zero_rate'))})",
          qlink(ex.get("blindspot_zero_question"))),
-        ("⑦ 전주 대비 TOP10 순위 변동",
+        ("⑨ 전주 대비 TOP10 순위 변동",
          f"{pct_round(f.get('weekly_movement_rate'))} ({f.get('weekly_moved')}/{f.get('weekly_rows')})"
          f" · 1위 교체 {f.get('weekly_top1_flips')}/{f.get('weekly_categories')} 카테고리 (측정 주 {f.get('weekly_week')})",
          cat_link + cat_ext),
@@ -1142,6 +1331,7 @@ def baseline_body(index, week: str) -> str:
     return f"""
 <article class="page">
   <header class="page-head">
+    <p class="hook-kicker mono">6개 AI 실측 기준선 · 문장 원산지 포렌식</p>
     <p class="kicker"><span class="week-badge">감별 기준선 전표</span> · 측정 주 {esc(week)} · {f.get('n_questions')}질문 {f.get('n_responses')}응답 · 출처: GenRank.com</p>
     <h1>이번 주 감별 기준선 전표</h1>
     <p class="lead">감열지 전표 행으로만 적었습니다(표·차트 없음). 모든 수치는 GenRank.com 공개 API v2 응답(측정 주 {esc(week)})에서 코드로 계산했고, 영수증의 <strong>실측 평균 대비 겹침 배수</strong> 판정과 홈 핵심 3줄이 이 전표를 읽습니다.</p>
@@ -1175,6 +1365,14 @@ def status_body(index, conn, week: str, state: str = "") -> str:
     n_ov = len(index.overviews)
     n_rank_rows = conn.execute("SELECT COUNT(*) FROM rankings WHERE week_start = ?", (index.ranking_week or "",)).fetchone()[0]
     n_flips = len(index.flips)
+    empty_token = sleuth_mod.encode_receipt_id("오늘 점심은 김치찌개가 맛있었어")
+    def _shot(fname: str, alt: str, w: int, h: int) -> str:
+        return (f'<li><figure><img src="/static/shots/{esc(fname)}" loading="lazy" width="{w}" height="{h}" '
+                f'alt="{esc(alt)}"><figcaption>{esc(alt)}</figcaption></figure></li>')
+    state_shots = "".join(_shot(fn, alt, 390 if fn.startswith("mobile") else 1440, 844 if fn.startswith("mobile") else 900)
+                          for fn, alt in STATE_SHOTS)
+    gallery_items = "".join(_shot(fn, alt, 390 if fn.startswith("mobile") else 1440, 844 if fn.startswith("mobile") else 900)
+                            for fn, alt in GALLERY_SHOTS)
     body = f"""
 <article class="page">
   <header class="page-head">
@@ -1196,7 +1394,11 @@ def status_body(index, conn, week: str, state: str = "") -> str:
     <h2 class="block-title">주간 자동 갱신</h2>
     <p class="block-note">매주 일요일 02:00 KST(<span class="mono">cron: '0 17 * * 6'</span> UTC 토요일 17:00)에 GitHub Actions <span class="mono">.github/workflows/weekly-refresh.yml</span>이 <span class="mono">collector/collect.py</span> → <span class="mono">scripts/build_public_seed.py</span> → <span class="mono">scripts/build_brand_dict.py</span> → 커밋·푸시 → Render 자동 배포를 실행합니다. 키는 GitHub Secret <span class="mono">GENRANK_API_KEY</span>에만 있습니다.</p>
     <p class="refresh-line mono">측정 주 {esc(week)} · 다음 자동 갱신 {esc(nri['refresh_at'])} ({esc(nri['dday'])}) · 다음 측정 주 {esc(nri['next_week_at'])}</p>
-    <p class="block-note">실행 이력: <a href="https://github.com/deviance4/copypaste-sleuth/blob/main/docs/refresh-log.md" target="_blank" rel="noopener">docs/refresh-log.md ↗</a> · <a href="/baseline">이번 주 감별 기준선 전표 →</a></p>
+    <p class="block-note">워크플로 <a href="{esc(WORKFLOW_URL)}" target="_blank" rel="noopener">.github/workflows/weekly-refresh.yml ↗</a>
+      · 최근 성공 실행 <a href="{esc(ACTIONS_URL)}" target="_blank" rel="noopener">GitHub Actions #6 (전 단계 성공) ↗</a>
+      · 실행 이력 <a href="{esc(REFRESH_LOG_URL)}" target="_blank" rel="noopener">docs/refresh-log.md ↗</a>
+      · <a href="/baseline">이번 주 감별 기준선 전표 →</a></p>
+    <p class="block-note">자동 갱신은 테스트 → <span class="mono">collector/collect.py</span> → <span class="mono">scripts/build_public_seed.py</span> → <span class="mono">scripts/build_brand_dict.py</span> → 커밋·푸시 → Render 자동 배포 순으로 돕니다. 이 페이지의 수치와 영수증은 매주 새 측정 주로 다시 계산됩니다.</p>
     <hr class="dash">
     <h2 class="block-title">실제로 쓴 GenRank.com API v2 경로</h2>
     <ul class="plain-list mono">
@@ -1212,9 +1414,23 @@ def status_body(index, conn, week: str, state: str = "") -> str:
     </ul>
     <p class="block-note">API 키는 수집기 환경변수 <span class="mono">GENRANK_API_KEY</span>로만 주입하며 저장소·시드·화면·로그에 남기지 않습니다. 공개 시드 <span class="mono">seed/flips.seed.json</span>에는 공개 응답 테이블만 들어갑니다.</p>
     <hr class="dash">
+    <h2 class="block-title" id="states">상태 안내 — 빈 결과 · 지연 · 오류</h2>
+    <ul class="plain-list">
+      <li><a href="/?state=empty">빈 결과 (?state=empty)</a> — “빈 결과 상태 — 추천 문장에서 GenRank.com 순위에 기록된 브랜드를 찾지 못했어요. 아래 샘플로 보기로 바로 열어볼 수 있어요.”</li>
+      <li>매칭 0건 영수증 <a href="/r/{esc(empty_token)}">예시 열기 →</a> — “매칭된 브랜드가 없어요” + [샘플로 보기 1·2·3] + 바로 입력하는 <strong>[다시 붙여넣기]</strong> 폼(<span class="mono">POST /sleuth</span>)</li>
+      <li><a href="/?state=slow">지연 (?state=slow)</a> — “지연 안내 — 응답이 400ms를 넘어 저장본(측정 주 {esc(week)} 공개 시드)을 먼저 보여드립니다.” (0.45초 실제 지연)</li>
+      <li><a href="/?state=error">오류 폴백 (?state=error)</a> — “오류 배너 · SQLite 폴백 — … 공개 시드로 만든 폴백 저장본으로 표시 중입니다. GenRank.com API는 요청 시 호출하지 않습니다.”</li>
+      <li>404 “주소가 바뀌었거나 없는 영수증입니다. 첫 화면에서 문장을 붙여넣거나 샘플로 열어보세요.” · 500 “화면을 그리는 중 문제가 생겼습니다” · /chat 빈 파일·읽기 실패 안내</li>
+    </ul>
+    <ul class="gallery-list state-shots">{state_shots}</ul>
+    <hr class="dash">
+    <h2 class="block-title" id="gallery">실제 화면 캡처 — 모바일 390×844@2x (780×1688) · 데스크톱 1440×900</h2>
+    <p class="block-note">라이브 배포본(<span class="mono">https://copypaste-sleuth.onrender.com</span>)에서 그대로 캡처한 정적 이미지입니다(<span class="mono">/static/shots/</span>, 외부 CDN 없음). 전체 26장은 GitHub <span class="mono">docs/screenshots/</span>에 있습니다.</p>
+    <ul class="gallery-list">{gallery_items}</ul>
+    <hr class="dash">
     <h2 class="block-title">상태 재현 링크</h2>
     <ul class="plain-list">
-      <li><a href="/?state=empty">빈 결과 (?state=empty)</a> — 매칭 0건 + [샘플로 보기]</li>
+      <li><a href="/?state=empty">빈 결과 (?state=empty)</a> — 매칭 0건 + [샘플로 보기] + [다시 붙여넣기] 폼</li>
       <li><a href="/?state=slow">느린 응답 (?state=slow)</a> — 400ms 초과 시 저장본 우선 표시 + 지연 안내</li>
       <li><a href="/?state=error">오류 폴백 (?state=error)</a> — SQLite 오류 배너 + 공개 시드 폴백</li>
     </ul>

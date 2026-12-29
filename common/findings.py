@@ -341,10 +341,21 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
 
         # ---- blindspots per question (surfaces mentioning any disadvantage term)
         bl_surfaces = 0
+        cond_price = cond_taste = cond_use = 0
         for mid in ordered_models:
             s = surf_html.get(mid)
-            if s and any(t in (s["text"] or "") for t in BLIND_TERMS):
+            if not s:
+                continue
+            txt = s["text"] or ""
+            if any(t in txt for t in BLIND_TERMS):
                 bl_surfaces += 1
+            # v4: condition-word counts used by the 「AI 맹점 채우기」 reply loop (same term rule as blindspot_rates)
+            if EXTRA_TERMS[0] in txt:
+                cond_price += 1
+            if EXTRA_TERMS[1] in txt:
+                cond_taste += 1
+            if EXTRA_TERMS[2] in txt:
+                cond_use += 1
         blind_zero_flag = 1 if bl_surfaces == 0 else 0
         blind_zero_questions += blind_zero_flag
         bl_rate = (bl_surfaces / n_resp) if n_resp else 0.0
@@ -373,11 +384,20 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
             "cit_union_size": len(union),
             "blindspot_rate": round(bl_rate, 4), "blindspot_surfaces": bl_surfaces,
             "blindspot_zero": blind_zero_flag,
+            "cond_blind_n": bl_surfaces, "cond_price_n": cond_price,
+            "cond_taste_n": cond_taste, "cond_use_n": cond_use,
         })
 
     n_q = len(slugs)
     n_resp_all = sum(len(q["surfaces"]) for q in questions.values())
     all_jac = (sum(jac_means) / len(jac_means)) if jac_means else 0.0
+    all_texts = [s["text"] or "" for q in questions.values() for s in q["surfaces"].values()]
+    all_cond = {
+        "cond_blind_n": sum(1 for t in all_texts if any(w in t for w in BLIND_TERMS)),
+        "cond_price_n": sum(1 for t in all_texts if EXTRA_TERMS[0] in t),
+        "cond_taste_n": sum(1 for t in all_texts if EXTRA_TERMS[1] in t),
+        "cond_use_n": sum(1 for t in all_texts if EXTRA_TERMS[2] in t),
+    }
     all_row = {
         "question_slug": "__all__", "week_start": week, "question_text": "전체 질문 실측 기준선",
         "category_key": None, "n_answers": n_resp_all, "n_surfaces": len(ordered_models),
@@ -394,11 +414,11 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
         if n_resp_all else 0.0,
         "blindspot_surfaces": sum(b["blindspot_surfaces"] for b in baselines),
         "blindspot_zero": blind_zero_questions,
+        **all_cond,
     }
 
     # ---- blindspot per-term answer rates
     blindspot_rates: list[dict] = []
-    all_texts = [s["text"] or "" for q in questions.values() for s in q["surfaces"].values()]
     n_texts = len(all_texts)
     for term in list(BLIND_TERMS) + [BLIND_ANY] + list(EXTRA_TERMS):
         if term == BLIND_ANY:
@@ -524,6 +544,20 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
     blind_any_row = next((b for b in blindspot_rates if b["term"] == BLIND_ANY), {"answers": 0, "n_answers": 0})
     blind_any_rate = round(blind_any_row["answers"] / blind_any_row["n_answers"], 4) if blind_any_row["n_answers"] else 0.0
 
+    # ---- v4: questions where the 6 surfaces' TOP1 picks are all different (internal list: slug + question only)
+    all_diff_qs = [{"slug": b["question_slug"], "question": b["question_text"]}
+                   for b in baselines
+                   if "6" in json.loads(b.get("top1_vote_hist_json") or "{}")]
+    top1_all_diff = len(all_diff_qs)
+    diff_slugs = [q["slug"] for q in all_diff_qs]
+    diff_examples: list[str] = [s for s in ("gaming-best-general", "running-shoes-beginners-ko") if s in diff_slugs]
+    for s in diff_slugs:
+        if len(diff_examples) >= 2:
+            break
+        if s not in diff_examples:
+            diff_examples.append(s)
+    diff_examples = diff_examples[:2]
+
     findings = {
         "week": week,
         "n_questions": n_q,
@@ -533,6 +567,9 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
         "n_categories": n_cats,
         "top1_unanimous_count": top1_unanimous,
         "top1_unanimous_rate": round(top1_unanimous / n_q, 4) if n_q else 0.0,
+        "top1_all_different_count": top1_all_diff,
+        "top1_all_different_rate": round(top1_all_diff / n_q, 4) if n_q else 0.0,
+        "top1_all_different_questions": all_diff_qs,
         "top1_majority4_count": top1_majority4,
         "top1_majority4_rate": round(top1_majority4 / n_q, 4) if n_q else 0.0,
         "no_majority_count": no_majority,
@@ -581,6 +618,7 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
             "unanimous_question": unanimous_q, "split_question": split_q,
             "cit_zero_question": cit_zero_q, "blindspot_zero_question": blind_zero_q,
             "exclusive": exclusive_example, "category_key": top_cat,
+            "top1_all_different_examples": diff_examples,
         },
     }
     return {
@@ -611,11 +649,13 @@ def store(conn: sqlite3.Connection, week: str) -> dict:
             "n_answers, n_surfaces, top1_unanimous, top1_majority4, no_majority, top1_vote_hist_json, "
             "top3_jaccard_mean, top3_single_surface_share, top3_common_share, top3_slots, "
             "top5_single_surface_share, cit_intersection, cit_zero, cit_union_size, blindspot_rate, "
-            "blindspot_surfaces, blindspot_zero) VALUES (:question_slug, :week_start, :question_text, "
+            "blindspot_surfaces, blindspot_zero, cond_blind_n, cond_price_n, cond_taste_n, cond_use_n) "
+            "VALUES (:question_slug, :week_start, :question_text, "
             ":category_key, :n_answers, :n_surfaces, :top1_unanimous, :top1_majority4, :no_majority, "
             ":top1_vote_hist_json, :top3_jaccard_mean, :top3_single_surface_share, :top3_common_share, "
             ":top3_slots, :top5_single_surface_share, :cit_intersection, :cit_zero, :cit_union_size, "
-            ":blindspot_rate, :blindspot_surfaces, :blindspot_zero)", data["baselines"])
+            ":blindspot_rate, :blindspot_surfaces, :blindspot_zero, "
+            ":cond_blind_n, :cond_price_n, :cond_taste_n, :cond_use_n)", data["baselines"])
         conn.executemany(
             "INSERT OR REPLACE INTO exclusive_brands (question_slug, week_start, entity_name, surfaces_seen, "
             "only_surface, rank_pos) VALUES (:question_slug, :week_start, :entity_name, :surfaces_seen, "

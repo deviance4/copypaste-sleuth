@@ -46,6 +46,7 @@
 
   /* ------------------------------------------------------------ vault (S2, localStorage) */
   var VAULT_KEY = "cps_sleuth_vault_v1";
+  var VAULT_SKIP_KEY = "cps_sleuth_vault_skip_v1";
   var MEMO_KEY = "cps_sleuth_followup_v1";
   var MEMO_LABELS = { seen: "후속 답장 등장", other: "다른 브랜드 언급", unchecked: "확인 전" };
 
@@ -68,6 +69,38 @@
     list.unshift(entry);
     if (list.length > 50) list = list.slice(0, 50);
     return writeStore(VAULT_KEY, list);
+  }
+  function readSkip() {
+    var a = readStore(VAULT_SKIP_KEY, []);
+    return Object.prototype.toString.call(a) === "[object Array]" ? a : [];
+  }
+  function skipToken(token) {
+    var s = readSkip();
+    if (s.indexOf(token) < 0) s.push(token);
+    writeStore(VAULT_SKIP_KEY, s);
+  }
+  function unskipToken(token) {
+    writeStore(VAULT_SKIP_KEY, readSkip().filter(function (t) { return t !== token; }));
+  }
+  function autoVault() {
+    /* v4 (S2): /r/{id}·답장 확인 영수증을 열면 이 기기 검거함에 자동 보관(샘플 제외, 서버 전송 0) */
+    var el = document.querySelector("[data-auto-vault]");
+    if (!el) return;
+    var payload = null;
+    try { payload = JSON.parse(el.getAttribute("data-auto-vault") || "null"); } catch (e) {}
+    if (!payload || !payload.token) return;
+    var note = document.getElementById("auto-vault-note");
+    var skip = readSkip();
+    if (skip.indexOf(payload.token) >= 0) {
+      if (note) note.textContent = "· 보관 안 함";
+      return;
+    }
+    var exists = readVault().some(function (x) { return x && x.token === payload.token; });
+    if (!exists) {
+      payload.saved_at = new Date().toISOString();
+      saveToVault(payload);
+    }
+    if (note) note.textContent = exists ? "· 이미 있음" : "· 저장됨";
   }
 
   var DICT = null;
@@ -233,6 +266,14 @@
       if (!text) { toast("복사할 내용이 없어요"); return; }
       copyText(text).then(function (ok) {
         toast(ok ? (copyBtn.getAttribute("data-toast") || "복사했습니다") : "복사에 실패했어요 — 질문을 길게 눌러 직접 복사해 주세요");
+        if (ok && copyBtn.getAttribute("data-open-reply") === "1") {
+          var loop = copyBtn.closest(".next-loop, .fold-actions");
+          var det = loop ? loop.querySelector("details.reply-check") : null;
+          if (det) {
+            det.open = true;
+            if (det.scrollIntoView) det.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        }
       });
       return;
     }
@@ -251,6 +292,7 @@
       if (!payload || !payload.token) { toast("보관할 내용이 없어요"); return; }
       payload.saved_at = new Date().toISOString();
       if (saveToVault(payload)) {
+        unskipToken(payload.token);
         saveBtn.textContent = "검거함에 보관됨";
         toast(saveBtn.getAttribute("data-toast") || "검거함에 보관했습니다");
         if (document.getElementById("vault")) renderVault();
@@ -264,6 +306,12 @@
       var token = removeBtn.getAttribute("data-vault-remove");
       var left = readVault().filter(function (x) { return x && x.token !== token; });
       writeStore(VAULT_KEY, left);
+      var autoEl = document.querySelector("[data-auto-vault]");
+      if (autoEl && (autoEl.getAttribute("data-auto-vault") || "").indexOf('"token":"' + token + '"') >= 0) {
+        skipToken(token);
+        var note2 = document.getElementById("auto-vault-note");
+        if (note2) note2.textContent = "· 보관 뺌";
+      }
       renderVault();
       markSavedButtons();
       toast("검거함에서 지웠습니다");
@@ -821,6 +869,7 @@
 
   /* ------------------------------------------------------------ boot */
   function boot() {
+    autoVault();
     renderVault();
     markSavedButtons();
     restoreMemos();

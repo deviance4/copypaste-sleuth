@@ -276,6 +276,10 @@ CREATE TABLE IF NOT EXISTS empirical_baselines (
   blindspot_rate      REAL,
   blindspot_surfaces  INTEGER,
   blindspot_zero      INTEGER,
+  cond_blind_n        INTEGER,   -- v4: surfaces mentioning 단점·주의·아쉬·한계·부족 (same rule as blindspot_surfaces)
+  cond_price_n        INTEGER,   -- v4: surfaces mentioning 가격
+  cond_taste_n        INTEGER,   -- v4: surfaces mentioning 취향
+  cond_use_n          INTEGER,   -- v4: surfaces mentioning 용도
   PRIMARY KEY (question_slug, week_start)
 );
 

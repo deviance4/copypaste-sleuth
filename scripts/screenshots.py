@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Takes desktop/mobile screenshots of 복붙 감별소 v2 with headless Chromium (Playwright).
+"""Takes desktop/mobile screenshots of 복붙 감별소 v4 with headless Chromium (Playwright).
 
   python3 scripts/screenshots.py [--port 8799] [--out docs/screenshots]
   python3 scripts/screenshots.py --url https://copypaste-sleuth.onrender.com   # live deployment
 
-Without --url it starts server/app.py on 127.0.0.1 with a temp DB seeded from
-seed/flips.seed.json. Exercises: first screen (2 tabs + 내 검거함) → sample receipt
-(추천 유통기한 배지·.ics·후속 답장 메모·검거함에 보관) → vault on home → /chat
-sample-room.txt local receipt → states → category → /status, on desktop 1440×900
-and mobile 390×844 @2x. Saves PNGs into docs/screenshots/.
+Exercises: v4 first screen (설명 0 · 질문 1줄+행동 1줄 → 입력창 → 검거하기 → 샘플 4칩 → 실측 티커),
+sample receipt, pasted receipt (next-loop 3단 루프 · 자동 보관), friend-reply 맹점 보강 확인,
+empty match 다시 붙여넣기 폼, 내 검거함, states, category, /baseline, /question, /chat, /status#gallery,
+at 1440×900 (13장) and 390×844@2x (13장) = 26 PNGs, plus docs/v4-metrics.json (first-fold px 실측).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import subprocess
 import sys
@@ -21,6 +21,10 @@ import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+SAMPLE1 = ("공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아.\n"
+           "AI 답변으로 정확하지 않은 정보가 포함될 수 있어요.")
+NO_BRAND = "오늘 점심은 김치찌개가 맛있었어"
+REPLY = "단점은 배터리가 짧고 발열이 좀 있어. 가격은 8만원대이고 가성비는 괜찮더라."
 
 
 def wait_for(url: str, timeout: float = 90.0) -> None:
@@ -35,11 +39,63 @@ def wait_for(url: str, timeout: float = 90.0) -> None:
     raise RuntimeError(f"server did not answer at {url}")
 
 
+MOBILE_FOLD_JS = """() => {
+  const q = (s) => document.querySelector(s);
+  const rect = (el) => el ? el.getBoundingClientRect() : null;
+  const px = (v) => (v == null ? null : Math.round(v));
+  const head = q('.site-head'), h1 = q('.hook-title'), act = q('.hook-action');
+  const ta = q('#text'), sub = q('#sleuth-submit'), tabs = q('.sample-tabs');
+  const tick = q('.fact-ticker'), s1 = q('.samples article.receipt');
+  const doc = document.documentElement;
+  const out = {
+    viewportH: window.innerHeight, viewportW: window.innerWidth,
+    headerH: px(rect(head)?.height), h1Top: px(rect(h1)?.top), h1Bottom: px(rect(h1)?.bottom),
+    actionBottom: px(rect(act)?.bottom),
+    textareaTop: px(rect(ta)?.top), textareaH: px(rect(ta)?.height),
+    submitTop: px(rect(sub)?.top), submitH: px(rect(sub)?.height), submitBottom: px(rect(sub)?.bottom),
+    samplesTop: px(rect(tabs)?.top), samplesBottom: px(rect(tabs)?.bottom),
+    tickerTop: px(rect(tick)?.top), tickerBottom: px(rect(tick)?.bottom),
+    sample1ReceiptTop: px(rect(s1)?.top),
+    overflowX: doc.scrollWidth > window.innerWidth + 1,
+    tickerText: tick ? tick.innerText.trim() : "",
+    hookText: q('.hook') ? q('.hook').innerText.trim() : "",
+  };
+  return out;
+}"""
+
+RECEIPT_FOLD_JS = """() => {
+  const q = (s) => document.querySelector(s);
+  const px = (v) => (v == null ? null : Math.round(v));
+  const rec = q('article.receipt'); const nl = q('.next-loop'); const st = q('.stamp');
+  const doc = document.documentElement;
+  return {
+    headerH: px(q('.site-head')?.getBoundingClientRect().height),
+    receiptTop: px(rec?.getBoundingClientRect().top),
+    stampTop: px(st?.getBoundingClientRect().top), stampBottom: px(st?.getBoundingClientRect().bottom),
+    nextLoopTop: px(nl?.getBoundingClientRect().top), nextLoopBottom: px(nl?.getBoundingClientRect().bottom),
+    nextLoopH: px(nl?.getBoundingClientRect().height),
+    overflowX: doc.scrollWidth > window.innerWidth + 1,
+    hasAutoVault: !!q('[data-auto-vault]'),
+    autoVaultState: (q('#auto-vault-state')?.innerText || '').trim(),
+  };
+}"""
+
+TOUCH_JS = """() => {
+  const bad = [];
+  document.querySelectorAll('button, .btn, summary, .nav a, .sample-tab, .pager a').forEach(el => {
+    const r = el.getBoundingClientRect();
+    if (r.height > 0 && r.width > 0 && r.height < 43.5) bad.push((el.textContent || el.tagName).trim().slice(0, 28) + ':' + Math.round(r.height));
+  });
+  return bad;
+}"""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8799)
     ap.add_argument("--out", default=str(ROOT / "docs" / "screenshots"))
     ap.add_argument("--url", default="", help="capture the live deployment instead of a local server")
+    ap.add_argument("--metrics", default=str(ROOT / "docs" / "v4-metrics.json"))
     args = ap.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -54,6 +110,7 @@ def main() -> int:
         tmp_db = pathlib.Path(tempfile.mkdtemp()) / "flips.db"
         proc = subprocess.Popen([sys.executable, str(ROOT / "server" / "app.py"), "--port", str(args.port),
                                  "--db", str(tmp_db)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    metrics: dict = {"base": base}
     try:
         wait_for(base + "/healthz")
         from playwright.sync_api import sync_playwright
@@ -73,38 +130,40 @@ def main() -> int:
             page.screenshot(path=str(out / "desktop-01-home-fold.png"))
             page.screenshot(path=str(out / "desktop-02-home-full.png"), full_page=True)
 
-            # sample receipt 1 (kakao) — shelf badges · .ics · 후속 답장 메모
             page.goto(base + "/sample/1", wait_until="networkidle")
             page.screenshot(path=str(out / "desktop-03-sample-receipt.png"), full_page=True)
 
-            # save sample 1 into 내 검거함 (localStorage) — fold action + full action both carry data-vault-save
-            page.locator("article.receipt [data-vault-save]").first.scroll_into_view_if_needed()
-            page.locator("article.receipt [data-vault-save]").first.click()
-            page.wait_for_timeout(250)
-            print("vault save toast:", page.inner_text("#toast"))
-
-            # paste a real sentence through the form
+            # paste sample 1 via the real form → /r/{id} (auto-vault saves it locally)
             page.goto(base + "/", wait_until="networkidle")
-            page.screenshot(path=str(out / "desktop-13-vault-filled.png"))
-            page.fill("#text", "공유기는 스타벅스 아니면 모모스커피가 좋대. 러닝화는 페가수스 41 써.")
+            page.fill("#text", SAMPLE1)
             page.click("#sleuth-submit")
             page.wait_for_load_state("networkidle")
             receipt_url = page.url
-            print("POST →", receipt_url[:90])
+            metrics["desktopReceiptUrl"] = receipt_url
             page.screenshot(path=str(out / "desktop-04-pasted-receipt.png"), full_page=True)
+            print("POST →", receipt_url[:110])
 
-            # copy button → toast
-            page.locator('[data-copy="ask-r"]').first.click()
-            page.wait_for_timeout(250)
+            # copy button → toast → reply details opens
+            page.locator('[data-copy="blind-ask-r"]').first.click()
+            page.wait_for_timeout(300)
             print("copy toast:", page.locator("#toast.show").count(), page.inner_text("#toast"))
-            page.screenshot(path=str(out / "desktop-05-receipt-toast.png"))
 
-            # open the alternatives <details>
+            # friend reply → 맹점 보강 확인
+            page.fill("#reply-r", REPLY)
+            page.locator(".reply-form button[type=submit]").first.click()
+            page.wait_for_url("**/r/*?parent=*")
+            page.wait_for_load_state("networkidle")
+            metrics["desktopReplyUrl"] = page.url
+            page.screenshot(path=str(out / "desktop-05-reply-check.png"))
+            reply_text = page.inner_text("body")
+            print("reply check has fixed line:", "단정하지 않습니다" in reply_text)
+
+            # back to original receipt → open the alternatives <details>
+            page.goto(receipt_url, wait_until="networkidle")
             page.click(".alts summary")
             page.wait_for_timeout(150)
             page.screenshot(path=str(out / "desktop-06-receipt-alts.png"), full_page=True)
 
-            # states
             page.goto(base + "/?state=error", wait_until="networkidle")
             page.screenshot(path=str(out / "desktop-07-state-error.png"))
             page.goto(base + "/?state=empty", wait_until="networkidle")
@@ -113,18 +172,14 @@ def main() -> int:
             page.screenshot(path=str(out / "desktop-09-category.png"), full_page=True)
             page.goto(base + "/status", wait_until="networkidle")
             page.screenshot(path=str(out / "desktop-10-status.png"), full_page=True)
-
-            # /chat — sample-room.txt 1-click local receipt
             page.goto(base + "/chat", wait_until="networkidle")
             page.screenshot(path=str(out / "desktop-11-chat.png"))
-            net_before = []
-            page.on("request", lambda r: net_before.append(r.url))
             page.click("#chat-sample-btn")
             page.wait_for_selector("#chat-receipt", timeout=30_000)
             page.wait_for_timeout(400)
-            print("chat status:", page.inner_text("#chat-status"))
-            print("chat requests after click:", [u.replace(base, "") for u in net_before])
             page.screenshot(path=str(out / "desktop-12-chat-receipt.png"), full_page=True)
+            page.goto(base + "/question/running-shoes-beginners-ko", wait_until="networkidle")
+            page.screenshot(path=str(out / "desktop-13-question.png"))
             ctx.close()
 
             # ---------------- mobile 390×844 @2x ----------------
@@ -135,92 +190,89 @@ def main() -> int:
             m.on("pageerror", lambda e: errors.append(f"mobile pageerror: {e}"))
             m.on("console", lambda c: errors.append(f"mobile console.{c.type}: {c.text}") if c.type == "error" else None)
             m.goto(base + "/", wait_until="networkidle")
-            overflow_home = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
-            m.screenshot(path=str(out / "mobile-01-home.png"))
-            m.screenshot(path=str(out / "mobile-02-home-full.png"), full_page=True)
+            fold = m.evaluate(MOBILE_FOLD_JS)
+            metrics["mobileHomeFold"] = fold
+            m.screenshot(path=str(out / "mobile-00-home-first-fold.png"))
+            m.screenshot(path=str(out / "mobile-01-home-full.png"), full_page=True)
+            print("mobile home fold:", json.dumps(fold, ensure_ascii=False))
 
-            # sample 1 on mobile → 보관 → home vault
             m.goto(base + "/sample/1", wait_until="networkidle")
-            m.locator("article.receipt [data-vault-save]").first.scroll_into_view_if_needed()
-            m.locator("article.receipt [data-vault-save]").first.tap()
-            m.wait_for_timeout(250)
+            m.screenshot(path=str(out / "mobile-02-sample-receipt-top.png"))
+
+            # paste sample 1 via the form → /r/{id} auto-vault
+            m.goto(base + "/", wait_until="networkidle")
+            m.fill("#text", SAMPLE1)
+            m.click("#sleuth-submit")
+            m.wait_for_load_state("networkidle")
+            rfold = m.evaluate(RECEIPT_FOLD_JS)
+            metrics["mobileReceiptFold"] = rfold
+            m.screenshot(path=str(out / "mobile-03-receipt-top.png"))
+            m.screenshot(path=str(out / "mobile-05-receipt-full.png"), full_page=True)
+            print("mobile receipt fold:", json.dumps(rfold, ensure_ascii=False))
+            touch_receipt = m.evaluate(TOUCH_JS)
+            metrics["mobileTouchTargetsReceipt"] = touch_receipt
+
+            # reply → 맹점 보강 확인
+            m.locator("details.reply-check summary").first.tap()
+            m.fill("#reply-r", REPLY)
+            m.locator(".reply-form button[type=submit]").first.tap()
+            m.wait_for_url("**/r/*?parent=*")
+            m.wait_for_load_state("networkidle")
+            metrics["mobileReplyUrl"] = m.url
+            m.screenshot(path=str(out / "mobile-04-reply-check.png"))
+
+            # vault on home (auto-saved)
             m.goto(base + "/", wait_until="networkidle")
             m.wait_for_function("document.querySelectorAll('#vault-list .vault-item').length > 0", timeout=15_000)
             m.locator("#vault").scroll_into_view_if_needed()
-            m.screenshot(path=str(out / "mobile-11-vault.png"))
-            m.goto(base + "/", wait_until="networkidle")
-
-            # paste via the form on mobile
-            m.fill("#text", "공유기는 ipTIME BE3600plus 아니면 Deco BE63 써. 러닝화는 페가수스 41이 가성비 좋아.")
-            m.click("#sleuth-submit")
-            m.wait_for_load_state("networkidle")
-            fold = m.evaluate("""() => {
-              const rec = document.querySelector('article.receipt');
-              const fa = document.querySelector('.fold-actions');
-              const head = document.querySelector('.site-head');
-              if (!rec || !fa) return null;
-              return {headerH: Math.round(head.getBoundingClientRect().height),
-                      receiptFirstBlockPx: Math.round(fa.getBoundingClientRect().bottom - rec.getBoundingClientRect().top),
-                      foldBottomInViewport: Math.round(fa.getBoundingClientRect().bottom),
-                      viewportH: window.innerHeight};
-            }""")
-            print("mobile first fold:", fold)
-            m.screenshot(path=str(out / "mobile-03-receipt-top.png"))
-            m.screenshot(path=str(out / "mobile-04-receipt-full.png"), full_page=True)
-            overflow_receipt = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
-
-            # mobile copy toast
-            m.locator('[data-copy="ask-r"]').first.scroll_into_view_if_needed()
-            m.locator('[data-copy="ask-r"]').first.tap()
             m.wait_for_timeout(250)
-            print("mobile toast:", m.locator("#toast.show").count(), m.inner_text("#toast"))
-            m.screenshot(path=str(out / "mobile-05-receipt-actions.png"))
+            m.screenshot(path=str(out / "mobile-07-vault.png"))
 
-            # empty state page (no matched brand via POST)
+            # empty match (no brand) → 다시 붙여넣기 form
             m.goto(base + "/", wait_until="networkidle")
-            m.fill("#text", "오늘 점심은 김치찌개가 맛있었어")
+            m.fill("#text", NO_BRAND)
             m.click("#sleuth-submit")
             m.wait_for_load_state("networkidle")
-            overflow_empty = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+            metrics["mobileEmptyMatchUrl"] = m.url
             m.screenshot(path=str(out / "mobile-06-empty-match.png"))
 
             m.goto(base + "/category/products-electronics-networking", wait_until="networkidle")
-            overflow_cat = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
-            m.screenshot(path=str(out / "mobile-07-category.png"))
-
-            # /chat on mobile — sample-room.txt
+            m.screenshot(path=str(out / "mobile-08-category.png"))
             m.goto(base + "/chat", wait_until="networkidle")
-            m.screenshot(path=str(out / "mobile-08-chat.png"))
+            m.screenshot(path=str(out / "mobile-09-chat.png"))
             m.locator("#chat-sample-btn").scroll_into_view_if_needed()
             m.locator("#chat-sample-btn").tap()
             m.wait_for_selector("#chat-receipt", timeout=30_000)
             m.wait_for_timeout(400)
-            overflow_chat = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
             m.evaluate("window.scrollTo(0, document.querySelector('#chat-receipt').getBoundingClientRect().top + window.scrollY - 8)")
             m.wait_for_timeout(200)
-            m.screenshot(path=str(out / "mobile-09-chat-receipt.png"))
-            m.screenshot(path=str(out / "mobile-10-chat-receipt-full.png"), full_page=True)
+            m.screenshot(path=str(out / "mobile-10-chat-receipt.png"))
 
-            m.goto(base + "/status", wait_until="networkidle")
-            overflow_status = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
-            m.screenshot(path=str(out / "mobile-12-status.png"))
+            m.goto(base + "/status#gallery", wait_until="networkidle")
+            m.wait_for_timeout(300)
+            m.evaluate("document.querySelector('#gallery').scrollIntoView()")
+            m.wait_for_timeout(300)
+            m.screenshot(path=str(out / "mobile-11-status-gallery.png"))
 
-            # touch target audit: every button/link/control inside main should be >= 44px tall
-            small = m.evaluate("""() => {
-              const bad = [];
-              document.querySelectorAll('main button, main .btn, main summary, main .sample-tab, .nav a, main .mode-tab').forEach(el => {
-                const r = el.getBoundingClientRect();
-                if (r.height > 0 && r.height < 43.5) bad.push((el.textContent || '').trim().slice(0, 24) + ':' + Math.round(r.height));
-              });
-              return bad;
-            }""")
-            print("touch targets <44px:", small or "none")
-            print("mobile overflow → home:", overflow_home, "receipt:", overflow_receipt,
-                  "empty:", overflow_empty, "category:", overflow_cat, "chat:", overflow_chat,
-                  "status:", overflow_status)
+            m.goto(base + "/baseline", wait_until="networkidle")
+            m.screenshot(path=str(out / "mobile-12-baseline.png"))
+
+            # touch target audit on home (fresh load, no scroll)
+            m.goto(base + "/", wait_until="networkidle")
+            touch_home = m.evaluate(TOUCH_JS)
+            metrics["mobileTouchTargetsHome"] = touch_home
+            overflow = m.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+            metrics["mobileHomeOverflow"] = overflow
+            print("touch targets <44px home:", touch_home or "none", "receipt:", touch_receipt or "none")
+            print("mobile overflow home:", overflow)
             mctx.close()
             browser.close()
             print("js errors:", errors or "none")
+            metrics["jsErrors"] = errors
+        out_json = pathlib.Path(args.metrics)
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8")
+        print("metrics written to", out_json)
     finally:
         if proc is not None:
             proc.terminate()

@@ -545,6 +545,11 @@ def baseline_verdict(index: "Index", res: dict[str, Any]) -> dict[str, Any]:
         "cit_union_size": row.get("cit_union_size") or 0,
         "blindspot_surfaces": row.get("blindspot_surfaces"),
         "blindspot_zero": bool(row.get("blindspot_zero")),
+        "cond_blind_n": row.get("cond_blind_n"),
+        "cond_price_n": row.get("cond_price_n"),
+        "cond_taste_n": row.get("cond_taste_n"),
+        "cond_use_n": row.get("cond_use_n"),
+        "n_answers": row.get("n_answers") or 0,
     }
     return {"available": True, "category_key": best["key"], "category_name": best["name"],
             "matched": matched, "top3": top3, "a": round(a, 4), "b": round(b, 4),
@@ -556,6 +561,8 @@ def baseline_verdict(index: "Index", res: dict[str, Any]) -> dict[str, Any]:
             "question_score": qmatch["score"] if qmatch else 0,
             "q_stats": q_stats,
             "top1_unanimous_rate": f.get("top1_unanimous_rate", 0.0),
+            "top1_all_different_count": f.get("top1_all_different_count"),
+            "top1_all_different_rate": f.get("top1_all_different_rate", 0.0),
             "no_majority_rate": f.get("no_majority_rate", 0.0),
             "cit_zero_questions": f.get("cit_zero_questions"),
             "cit_questions": f.get("cit_questions"),
@@ -649,6 +656,124 @@ def blindspot_line(index: "Index", res: dict[str, Any]) -> dict[str, Any]:
 
 
 _COMMUNITY_DOMAINS = ("reddit.com", "clien.net", "a-ha.io", "dcinside.com", "quora.com")
+
+
+# ------------------------------------------- v4: 「AI 맹점 채우기」 2-turn loop helpers
+COND_ORDER = ("blind", "price", "taste", "use")
+COND_COL = {"blind": "cond_blind_n", "price": "cond_price_n", "taste": "cond_taste_n", "use": "cond_use_n"}
+COND_LABEL = {"blind": "단점·주의", "price": "가격·예산", "taste": "취향", "use": "용도"}
+COND_BASIS_LABEL = {"blind": "단점", "price": "가격", "taste": "취향", "use": "용도"}
+# Reply text scan — same terms as the AI answer counts (fact scan only, never a verdict)
+REPLY_TERMS = {"blind": tuple(findings_mod.BLIND_TERMS), "price": ("가격", "예산", "비용"),
+               "taste": ("취향",), "use": ("용도",)}
+ASK_TEMPLATES = {
+    "blind": "이거 단점은 없어? 실제로 써본 사람 후기엔 어때?",
+    "price": "가격대랑 유지비는 얼마야?",
+    "taste": "내 취향(예: 디자인·향·크기)에도 맞을까?",
+    "use": "내 용도(예: 출퇴근·집에서 쓰기)에도 맞을까?",
+}
+ASK_FALLBACKS = ("그 추천은 직접 검색해서 찾으신 건가요, AI한테 물어본 건가요?",
+                 "직접 써보신 기간은 얼마나 되나요?",
+                 "지금 쓰는 제품 중 바꾸고 싶은 점이 있나요?")
+
+
+def _cond_counts_from_rows(rows: list[dict[str, Any]] | None) -> tuple[dict[str, int], int]:
+    texts = [(r.get("response_text") or "") for r in (rows or [])]
+    return ({
+        "blind": sum(1 for t in texts if any(w in t for w in findings_mod.BLIND_TERMS)),
+        "price": sum(1 for t in texts if "가격" in t),
+        "taste": sum(1 for t in texts if "취향" in t),
+        "use": sum(1 for t in texts if "용도" in t),
+    }, len(texts))
+
+
+def question_conditions(index: "Index", slug: str | None) -> dict[str, Any]:
+    """Measured condition-word counts (단점·가격·취향·용도, n/6 surfaces) for the matched question — 0 API calls."""
+    if not slug or slug == "__all__":
+        return {"available": False}
+    row = index.baselines.get(slug)
+    rows = index.question_results.get(slug) or []
+    if not row and not rows:
+        return {"available": False}
+    counts: dict[str, int | None] = {}
+    n = int((row or {}).get("n_answers") or len(rows) or 0)
+    for k in COND_ORDER:
+        v = (row or {}).get(COND_COL[k])
+        counts[k] = int(v) if isinstance(v, (int, float)) else None
+    if any(counts[k] is None for k in COND_ORDER) and rows:
+        fb, n_rows = _cond_counts_from_rows(rows)
+        for k in COND_ORDER:
+            if counts[k] is None:
+                counts[k] = fb[k]
+        n = n or n_rows
+    question = (row or {}).get("question_text") or (rows[0].get("question_text") if rows else "") or ""
+    return {"available": bool(n) and any(counts[k] is not None for k in COND_ORDER),
+            "slug": slug, "question": question, "n_answers": n, "counts": counts,
+            "missing": missing_conditions(counts, n)}
+
+
+def missing_conditions(counts: dict[str, Any], n: int) -> list[str]:
+    """Conditions the question's AI answers barely covered (at most 1 of n surfaces) — in fixed order."""
+    if not counts or not n:
+        return []
+    out = []
+    for k in COND_ORDER:
+        v = counts.get(k)
+        if v is not None and int(v) <= 1:
+            out.append(k)
+    return out
+
+
+def blind_ask(index: "Index", res: dict[str, Any]) -> dict[str, Any]:
+    """3-line follow-up built from what this question's 6 AI answers left out (falls back to standard follow-ups)."""
+    cond = res.get("conditions") or {}
+    follow = list(res.get("follow_ups") or [])
+    if not cond.get("available"):
+        return {"available": False, "lines": follow[:3], "basis": "", "missing": []}
+    counts = cond.get("counts") or {}
+    n = int(cond.get("n_answers") or 0)
+    missing = list(cond.get("missing") or [])
+    cnt_txt = " · ".join(f"{COND_BASIS_LABEL[k]} {counts[k]}/{n}" for k in COND_ORDER if counts.get(k) is not None)
+    if not missing:
+        basis = (f"이 질문 {n}개 AI 답변이 단점·가격·취향·용도를 모두 언급 ({cnt_txt}) — "
+                 "표준 되묻기 3줄을 씁니다.")
+        return {"available": True, "lines": follow[:3], "basis": basis, "missing": []}
+    lines: list[str] = [ASK_TEMPLATES[k] for k in missing[:3]]
+    for q in follow:
+        if len(lines) >= 3:
+            break
+        if q not in lines:
+            lines.append(q)
+    for q in ASK_FALLBACKS:
+        if len(lines) >= 3:
+            break
+        if q not in lines:
+            lines.append(q)
+    miss_txt = "·".join(COND_BASIS_LABEL[k] for k in missing[:3])
+    basis = (f"이 질문 {n}개 AI 중 {cnt_txt} — 친구에게 {miss_txt}"
+             f"{josa(COND_BASIS_LABEL[missing[-1]], '를', '을')} 되물어 빈칸을 채우세요.")
+    return {"available": True, "lines": lines[:3], "basis": basis, "missing": missing}
+
+
+def reply_condition_check(reply_text: str, conditions: dict[str, Any] | None) -> dict[str, Any]:
+    """Fact-only scan of a friend's reply against the question's measured condition counts.
+
+    Reports only whether 단점·주의 / 가격·예산 / 취향 / 용도 words appear in the reply and how many of the
+    question's AI answers mentioned them. Never decides whether the reply was copied.
+    """
+    text = reply_text or ""
+    reply = {k: any(w in text for w in REPLY_TERMS[k]) for k in COND_ORDER}
+    cond = conditions or {}
+    counts = cond.get("counts") or {}
+    ai = {k: (int(counts[k]) if isinstance(counts.get(k), (int, float)) else None) for k in COND_ORDER}
+    return {
+        "available": bool(cond.get("available")),
+        "question": cond.get("question") or "",
+        "n_answers": int(cond.get("n_answers") or 0),
+        "reply": reply, "ai": ai,
+        "filled": [k for k in COND_ORDER if reply[k]],
+        "missing": [k for k in COND_ORDER if not reply[k]],
+    }
 
 
 def citation_character(domain: str, title: str = "", brands: list[dict[str, Any]] | None = None) -> str:
@@ -965,11 +1090,17 @@ def analyze(index: Index, text: str) -> dict[str, Any]:
                                            prefer_slug=(result["verdict"] or {}).get("question_slug"))
     result["origin"] = surface_fingerprint(index, text, result)
     result["blindspot"] = blindspot_line(index, result)
+    # v4: matched question's measured condition counts → 「AI 맹점 채우기」 되묻기 3줄
+    v_slug = (result["verdict"] or {}).get("question_slug") if (result["verdict"] or {}).get("question_matched") else None
+    result["conditions"] = question_conditions(index, v_slug)
+    result["blind_ask"] = blind_ask(index, result)
     f = index.findings or {}
     result["corpus"] = {
         "n_questions": len(index.question_results),
         "n_responses": sum(len(v) for v in index.question_results.values()),
         "top1_unanimous_rate": f.get("top1_unanimous_rate", 0.0),
+        "top1_all_different_count": f.get("top1_all_different_count"),
+        "top1_all_different_rate": f.get("top1_all_different_rate", 0.0),
         "top3_single_surface_share": f.get("top3_single_surface_share", 0.0),
         "cit_zero_questions": f.get("cit_zero_questions"),
         "cit_questions": f.get("cit_questions"),

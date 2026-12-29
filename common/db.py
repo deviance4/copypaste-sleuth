@@ -28,6 +28,11 @@ _COLUMN_MIGRATIONS = (
     ("question_results", "categories_json", "TEXT"),
     ("category_citations", "models", "INTEGER"),
     ("category_citations", "by_model_json", "TEXT"),
+    # v4: per-question condition counts for the 「AI 맹점 채우기」 2-turn loop (0 API calls)
+    ("empirical_baselines", "cond_blind_n", "INTEGER"),
+    ("empirical_baselines", "cond_price_n", "INTEGER"),
+    ("empirical_baselines", "cond_taste_n", "INTEGER"),
+    ("empirical_baselines", "cond_use_n", "INTEGER"),
 )
 
 
