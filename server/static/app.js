@@ -120,11 +120,57 @@
     return isFinite(n) ? n.toFixed(2) : "—";
   }
 
+  function pct1(k, n) {
+    var kk = Number(k), nn = Number(n);
+    if (!nn) return "—";
+    return (Math.round(kk / nn * 1000) / 10) + "%";
+  }
+
   function entryItems(entry) {
     if (entry.items && entry.items.length) return entry.items;
     return (entry.brand_snapshot || []).map(function (x) {
       return { name: x.brand, cat_key: x.cat, cat_name: "", rank: x.rank, score: x.score };
     });
+  }
+
+  /* ------------------------------------------- v5 (S4) 검거함 개인 기준선 (localStorage만, 서버 전송 0) */
+  var BASELINE_MIN = 3;
+  function vaultBaseline(list) {
+    var n = (list || []).length;
+    if (!n) return null;
+    var stamped = 0, replyN = 0, counts = {}, order = [];
+    list.forEach(function (entry) {
+      if (!entry) return;
+      var tier = entry.origin_tier || "";
+      if (tier === "hard" || tier === "complex") stamped++;
+      if (entry.reply_checked === true) replyN++;
+      entryItems(entry).forEach(function (it) {
+        var name = it && it.name;
+        if (!name) return;
+        if (!(name in counts)) { counts[name] = 0; order.push(name); }
+        counts[name]++;
+      });
+    });
+    var topBrand = null, topCount = 0;
+    order.forEach(function (b) {
+      if (counts[b] > topCount) { topBrand = b; topCount = counts[b]; }
+    });
+    return {
+      n: n, stamped: stamped, stampedPct: Math.round(stamped / n * 100),
+      topBrand: topBrand, topCount: topCount, replyN: replyN,
+      remaining: Math.max(0, BASELINE_MIN - n), ready: n >= BASELINE_MIN
+    };
+  }
+  function baselineText(b) {
+    if (!b) return "";
+    if (!b.ready) {
+      return "내 검거함 " + b.n + "건 · 기준선까지 " + b.remaining +
+        "건 남음 — 받은 추천을 검거할수록 내 기준선이 자랍니다.";
+    }
+    var parts = ["내 검거함 " + b.n + "건", "AI 지문 확정/유력 " + b.stamped + "건(" + b.stampedPct + "%)"];
+    if (b.topBrand && b.topCount > 0) parts.push("가장 자주 온 브랜드: " + b.topBrand + " " + b.topCount + "번");
+    parts.push("답장 보강 확인 " + b.replyN + "건");
+    return parts.join(" · ");
   }
 
   function recheckSummary(list, dict) {
@@ -184,6 +230,18 @@
       // 저장 0건이면 빈 점선 박스를 숨기고 헤더 배지(검거함 (0))로만 표시한다. 1건 이상이면 목록 박스 노출.
       if (list.length > 0) vaultEl.hidden = false;
       else if (vaultEl.getAttribute("data-force-open") !== "1") vaultEl.hidden = true;
+    }
+    var baseEl = document.getElementById("vault-baseline");
+    if (baseEl) {
+      var bl = vaultBaseline(list);
+      if (bl) {
+        baseEl.textContent = baselineText(bl);
+        baseEl.className = "vault-baseline" + (bl.ready ? " ready" : "");
+        baseEl.hidden = false;
+      } else {
+        baseEl.textContent = "";
+        baseEl.hidden = true;
+      }
     }
     var listEl = document.getElementById("vault-list");
     if (!listEl) return;
@@ -275,6 +333,29 @@
           }
         }
       });
+      return;
+    }
+    var shareBtn = ev.target.closest("[data-share]");
+    if (shareBtn) {
+      var ssrc = document.getElementById(shareBtn.getAttribute("data-share"));
+      var stext = ssrc ? (ssrc.value || ssrc.textContent || "") : "";
+      if (!stext) { toast("공유할 내용이 없어요"); return; }
+      var stitle = shareBtn.getAttribute("data-share-title") || "복붙 감별소 — AI 맹점 되묻기 3줄";
+      var shareFallback = function () {
+        copyText(stext).then(function (ok) {
+          toast(ok ? "공유 시트를 지원하지 않아 3줄을 복사했습니다" : "복사에 실패했어요 — 질문을 길게 눌러 직접 복사해 주세요");
+        });
+      };
+      if (navigator.share) {
+        navigator.share({ title: stitle, text: stext }).then(function () {
+          toast(shareBtn.getAttribute("data-toast") || "카톡 공유 시트로 보냈습니다");
+        }).catch(function (err) {
+          if (err && err.name === "AbortError") { toast("공유를 취소했습니다"); return; }
+          shareFallback();
+        });
+      } else {
+        shareFallback();
+      }
       return;
     }
     var textBtn = ev.target.closest("[data-copy-text]");
@@ -630,6 +711,7 @@
       present: cands.length,
       runs: { total: runEvents.length, bySpeaker: bySpeaker, events: runEvents, rep: rep },
       qa: qa, links: { cited: cited, tracking: tracking, other: other }, top: top,
+      material: dict.material || null,
       week: dict.week
     };
   }
@@ -763,6 +845,16 @@
 
     var qs = chatQuestions(res);
     var askPlain = qs.map(function (q, i) { return (i + 1) + ". " + q; }).join("\n");
+    var mat = res.material || {};
+    var matHtml = "";
+    if (mat.total) {
+      var matTotal = Number(mat.total).toLocaleString("en-US");
+      matHtml = '<section class="block chat-material" aria-label="근거 원재료 기준선"><h3 class="chat-h2">근거 원재료 — 이 방의 추천을 가른 AI 근거 출처</h3>' +
+        '<p class="origin-mix-line">이 방의 추천을 가른 AI 근거 출처 ' + esc(matTotal) + '건 중 순위·추천글 ' + esc(pct1(mat.listicle, mat.total)) +
+        ' · 네이버 계열 ' + esc(pct1(mat.naver, mat.total)) + ' · 공공기관 ' + esc(pct1(mat.public, mat.total)) + '(' + esc(mat.public || 0) + '건)</p>' +
+        '<p class="origin-mix-note">질문이 특정되지 않는 대화방이라 전체 기준선(600개 AI 응답 · 인용 ' + esc(matTotal) +
+        '행)으로 표시합니다. 분류 기준: 제목에 best·top·추천·순위·비교가 든 글 / domain에 naver.com / citation type public.</p></section><hr class="dash">';
+    }
     var vaultItems = res.top.map(function (b) {
       return { name: b.name, cat_key: b.cat, cat_name: b.cat_name, rank: b.rank, score: Number(fmt2(b.score)) };
     });
@@ -797,6 +889,7 @@
       '<hr class="dash">' +
       '<section class="block" aria-label="최다 언급 브랜드"><h3 class="chat-h2">④ 이 방에서 가장 많이 언급된 브랜드 TOP3</h3>' + topHtml + '</section>' +
       '<hr class="dash">' +
+      matHtml +
       '<section class="block actions" aria-label="바로 할 일"><h3 class="block-title">바로 할 일</h3>' +
       '<div class="ask"><p class="action-title">① 되묻기 질문 3줄 <span class="action-sub">카톡 답장용 — 진짜 써봤는지 찔러보기</span></p>' +
       '<ol class="ask-list">' + qs.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + '</ol>' +

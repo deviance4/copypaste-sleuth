@@ -99,7 +99,7 @@ class V4Tests(_ServerCase):
         hook = html[html.index('<section class="hook">'):html.index("</section>", html.index('<section class="hook">'))]
         self.assertIn("친구가 카톡으로 보낸 그 추천", hook)            # h1 질문 1줄 유지
         self.assertIn('class="hook-action"', hook)                   # 행동+출력 1줄
-        self.assertIn("추천 문장 붙여넣기 → AI 출처·맹점 영수증 3초", hook)
+        self.assertIn("추천 문장 붙여넣기 → AI가 근거로 단 글·맹점 영수증 3초", hook)
         self.assertNotIn("hook-kicker", hook)                        # 설명 블록은 첫 폴드에서 제거
         self.assertNotIn("hook-sub", hook)
         self.assertNotIn("6개 AI 실측 기준선 · 문장 원산지 포렌식", hook)
@@ -113,14 +113,21 @@ class V4Tests(_ServerCase):
         self.assertLess(tabs_i, tick_i)
         self.assertLess(html.index('class="mode-tabs"'), how_i)      # 모드 탭은 하단
         self.assertGreater(html.index('class="mode-tabs"'), tick_i)
-        # 통념 반박 티커 — 수치는 findings 에서 계산
+        # v5: 티커 — 인용 행 기준 원재료 수치 + 예시 질문 인라인 링크 (수치는 findings 에서 계산)
         f = _findings()
         ticker = html[tick_i:tick_i + 1200]
-        self.assertIn("성립하지 않습니다", ticker)
-        self.assertIn(f"{f['cit_zero_questions']}/{f['cit_questions']}", ticker)
-        self.assertIn(f"{f['top1_all_different_count']}/{f['n_questions']}", ticker)
-        self.assertIn(f"{f['blindspot_zero_questions']}/{f['n_questions']}", ticker)
-        self.assertIn("‘AI가 다 추천한다’는 말은 실측상 성립하지 않습니다", html)
+        self.assertIn("3,109건", ticker)
+        self.assertIn("37.2%", ticker)
+        self.assertIn("26.6%", ticker)
+        self.assertIn("0.3%(10건)", ticker)
+        self.assertIn('href="/question/running-shoes-beginners-ko"', ticker)
+        self.assertIn("러닝화 입문 48.6%", ticker)
+        self.assertIn('href="/question/pets-cat-food-best-wet-food"', ticker)
+        self.assertIn("고양이 습식 48.4%", ticker)
+        self.assertIn('href="/baseline"', ticker)
+        for old in ("성립하지 않습니다", "99/100", "14/100", "30/100", "43.8"):
+            self.assertNotIn(old, html, old)
+        self.assertEqual(f["cit_rows_total"], 3109)
         for w in FORBIDDEN_V4:
             self.assertNotIn(w, html, w)
 

@@ -44,6 +44,7 @@ from server import ics as ics_mod, og, render, sleuth  # noqa: E402
 STATIC_DIR = PROJECT_ROOT / "server" / "static"
 MIME = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
         ".json": "application/json; charset=utf-8", ".ics": "text/calendar; charset=utf-8",
+        ".webmanifest": "application/manifest+json; charset=utf-8",
         ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8"}
 STATES = ("empty", "slow", "error")
 SLOW_DELAY_SEC = 0.45   # >400ms 지연 안내를 실제로 재현하기 위한 지연
@@ -245,8 +246,10 @@ class Handler(BaseHTTPRequestHandler):
         body = render.home_body(index, samples, week, state=state, site_url=site)
         title = "복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임?"
         f = index.findings or {}
-        desc = (f"친구가 카톡으로 보낸 그 추천, 어느 AI가 쓴 문장일까? {f.get('n_questions')}질문 {f.get('n_responses')}답변 실측 기준선과 "
-                f"3단 표면 지문으로 원산지·출처 성격·AI 맹점을 감열지 영수증 한 장으로 찍어드립니다. 출처: GenRank.com · 측정 주 {week}.")
+        desc = (f"친구가 카톡으로 보낸 그 추천, 어느 AI가 쓴 문장일까? 600개 AI 응답에 달린 근거 출처 "
+                f"{int(f.get('cit_rows_total') or 0):,}건 중 {render.pct_round(f.get('cit_rows_listicle_share'))}가 '계급도·TOP·추천' 순위글, "
+                f"네이버 계열 {render.pct_round(f.get('cit_rows_naver_share'))}, 공공기관은 {render.pct_round(f.get('cit_rows_public_share'))}({f.get('cit_rows_public')}건)뿐입니다. "
+                f"추천 문장의 원재료(AI들이 근거로 단 글)를 역추적해 영수증으로 찍어드립니다. 출처: GenRank.com · 측정 주 {week}.")
         title, desc, og_path, cpath = self._state_meta_override(state, title, desc, "/og/home.png", "/")
         html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
                                  body=body, active="home", week=week, state=state)
@@ -377,10 +380,11 @@ class Handler(BaseHTTPRequestHandler):
         body = render.baseline_body(index, week)
         title = "이번 주 감별 기준선 전표 — 복붙 감별소"
         f = index.findings or {}
-        desc = (f"GenRank.com 공개 API v2 실측 기준선 전표(측정 주 {week}) — {f.get('n_questions')}질문 {f.get('n_responses')}응답: "
-                f"6표면 1위 완전 합의 {render.pct_round(f.get('top1_unanimous_rate'))}, 공통 인용 도메인 0개 질문 "
-                f"{f.get('cit_zero_questions')}/{f.get('cit_questions')}, 한 표면에만 오른 TOP3 브랜드 {render.pct_round(f.get('top3_single_surface_share'))}. "
-                "표·차트 없이 감열지 전표 행으로만.")
+        desc = (f"GenRank.com 공개 API v2 실측 기준선 전표(측정 주 {week}) — 600개 AI 응답에 달린 인용 "
+                f"{int(f.get('cit_rows_total') or 0):,}건 중 순위·추천글 {render.pct_round(f.get('cit_rows_listicle_share'))} · "
+                f"네이버 계열 {render.pct_round(f.get('cit_rows_naver_share'))} · 공공기관 {render.pct_round(f.get('cit_rows_public_share'))}"
+                f"({f.get('cit_rows_public')}건, 인용 0건 질문 {f.get('cit_rows_public_zero_q')}/{f.get('n_questions')}). "
+                "표면·맹점 실측과 참고: AI 간 비교 지표는 전표 행으로만.")
         title, desc, og_path, cpath = self._state_meta_override(state, title, desc, "/og/baseline.png", "/baseline")
         html = render.page_shell(title=title, description=desc, og_path=og_path, path=cpath, site_url=site,
                                  body=body, active="", week=week, state=state)
@@ -399,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
     def _chat(self, index, site: str, state: str, head_only: bool) -> None:
         """S3: 카톡 단톡방 .txt 통째 로컬 검거 페이지 (파일은 브라우저에서만 읽는다 — 서버 전송 0B)."""
         week = index.week
-        body = render.chat_page_body(week, site)
+        body = render.chat_page_body(week, site, findings=index.findings)
         title = "카톡 단톡방 통째 검거 — 브라우저에서만 처리 · 복붙 감별소"
         desc = ("카톡 대화방 내보내기(.txt)를 브라우저 안에서만 읽어 화자별 순위 그대로 나열·질문→답장 2분 내 장문·"
                 f"링크 패턴·최다 언급 브랜드를 GenRank.com AI 추천 순위와 대조한 검거 영수증으로 찍습니다. 서버 전송 0B. 출처: GenRank.com · 측정 주 {week}.")
@@ -436,6 +440,12 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(length).decode("utf-8", "replace")
             form = urllib.parse.parse_qs(raw, keep_blank_values=True)
             text = (form.get("text", [""])[0] or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+            # PWA share_target: 공유 시트가 text 없이 url만 보내는 경우 url을 문장으로 받는다
+            if not text:
+                text = (form.get("url", [""])[0] or "").strip()
+                if text and not (text.startswith("http://") or text.startswith("https://")):
+                    text = (form.get("title", [""])[0] or "").strip() + " " + text
+                text = text.strip()
             text = text[:sleuth.MAX_TEXT_LEN]
             mode = (form.get("mode", [""])[0] or "").strip()
             parent = (form.get("parent", [""])[0] or "").strip()

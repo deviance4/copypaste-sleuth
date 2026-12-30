@@ -327,6 +327,13 @@ class Index:
                 "entities": [e.get("name") for e in ents if isinstance(e, dict) and e.get("name")],
                 "citations": [c for c in cites if isinstance(c, dict)],
             })
+        # v5 (S1): 질문별 「근거 원재료」 성분표 — question_results.citations 를 인용 행 단위로 집계
+        self.citation_mix: dict[str, dict[str, Any]] = {}
+        for _slug, _rows in self.question_results.items():
+            _cites: list[dict[str, Any]] = []
+            for _r in _rows:
+                _cites.extend(_r.get("citations") or [])
+            self.citation_mix[_slug] = findings_mod.citation_mix_for(_cites, max_titles=3)
         self.category_citation_domains: dict[str, list[str]] = {}
         try:
             for r in conn.execute("SELECT category_key, domain FROM category_citations "
@@ -1090,6 +1097,14 @@ def analyze(index: Index, text: str) -> dict[str, Any]:
                                            prefer_slug=(result["verdict"] or {}).get("question_slug"))
     result["origin"] = surface_fingerprint(index, text, result)
     result["blindspot"] = blindspot_line(index, result)
+    # v5 (S2): 「근거 원재료」 성분표 — 매칭 질문이 있고 인용 행이 있을 때만(전체 집계로 메우지 않음)
+    _v = result["verdict"] or {}
+    _mix_slug = _v.get("question_slug") if _v.get("question_matched") else None
+    _mix = index.citation_mix.get(_mix_slug) if _mix_slug else None
+    if _mix and _mix.get("n"):
+        result["origin_mix"] = {**_mix, "slug": _mix_slug, "question_text": _v.get("question_text") or ""}
+    else:
+        result["origin_mix"] = None
     # v4: matched question's measured condition counts → 「AI 맹점 채우기」 되묻기 3줄
     v_slug = (result["verdict"] or {}).get("question_slug") if (result["verdict"] or {}).get("question_matched") else None
     result["conditions"] = question_conditions(index, v_slug)
@@ -1112,6 +1127,16 @@ def analyze(index: Index, text: str) -> dict[str, Any]:
         "blindspot_any_rate": f.get("blindspot_any_rate", 0.0),
         "blindspot_zero_questions": f.get("blindspot_zero_questions"),
         "blindspot_zero_rate": f.get("blindspot_zero_rate", 0.0),
+        # v5: citation-row material mix (one denominator across every front page)
+        "cit_rows_total": f.get("cit_rows_total", 0),
+        "cit_rows_listicle": f.get("cit_rows_listicle", 0),
+        "cit_rows_listicle_share": f.get("cit_rows_listicle_share", 0.0),
+        "cit_rows_naver": f.get("cit_rows_naver", 0),
+        "cit_rows_naver_share": f.get("cit_rows_naver_share", 0.0),
+        "cit_rows_public": f.get("cit_rows_public", 0),
+        "cit_rows_public_share": f.get("cit_rows_public_share", 0.0),
+        "cit_rows_public_zero_q": f.get("cit_rows_public_zero_q", 0),
+        "cit_rows_listicle_half_q": f.get("cit_rows_listicle_half_q", 0),
     }
     memo = None
     for b in brand_names:
@@ -1122,8 +1147,12 @@ def analyze(index: Index, text: str) -> dict[str, Any]:
     return result
 
 
-def vault_payload(res: dict[str, Any]) -> dict[str, Any]:
-    """Data saved to localStorage '내 검거함' by [검거함에 보관] (text only, never sent to the server)."""
+def vault_payload(res: dict[str, Any], *, reply_checked: bool = False) -> dict[str, Any]:
+    """Data saved to localStorage '내 검거함' by [검거함에 보관] (text only, never sent to the server).
+
+    v5 (S4): also carries what the personal baseline needs — origin stamp tier/confidence (확정/유력/참고)
+    and whether this receipt came from the friend-reply blindspot check (답장 보강 확인).
+    """
     items = []
     for b in res.get("brands") or []:
         p = b.get("primary")
@@ -1134,8 +1163,12 @@ def vault_payload(res: dict[str, Any]) -> dict[str, Any]:
     text = " ".join((res.get("text") or "").split())
     snapshot = [{"brand": it["name"], "rank": it["rank"], "cat": it["cat_key"], "score": it["score"]}
                 for it in items[:6]]
+    origin = res.get("origin") or {}
     return {"token": res.get("id") or "", "preview": text[:40], "saved_week": res.get("week") or "",
-            "items": items[:6], "brand_snapshot": snapshot, "url": f"/r/{res.get('id') or ''}"}
+            "items": items[:6], "brand_snapshot": snapshot, "url": f"/r/{res.get('id') or ''}",
+            "origin_tier": origin.get("tier") or "none",
+            "origin_confidence": origin.get("confidence") or "",
+            "reply_checked": bool(reply_checked)}
 
 
 # ------------------------------------------------- S2/S4 read helpers

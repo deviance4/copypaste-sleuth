@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Takes desktop/mobile screenshots of 복붙 감별소 v4 with headless Chromium (Playwright).
+"""Takes desktop/mobile screenshots of 복붙 감별소 v5 with headless Chromium (Playwright).
 
   python3 scripts/screenshots.py [--port 8799] [--out docs/screenshots]
   python3 scripts/screenshots.py --url https://copypaste-sleuth.onrender.com   # live deployment
 
-Exercises: v4 first screen (설명 0 · 질문 1줄+행동 1줄 → 입력창 → 검거하기 → 샘플 4칩 → 실측 티커),
-sample receipt, pasted receipt (next-loop 3단 루프 · 자동 보관), friend-reply 맹점 보강 확인,
-empty match 다시 붙여넣기 폼, 내 검거함, states, category, /baseline, /question, /chat, /status#gallery,
-at 1440×900 (13장) and 390×844@2x (13장) = 26 PNGs, plus docs/v4-metrics.json (first-fold px 실측).
+Exercises: v5 first screen (질문 1줄+행동 1줄 → 입력창 → 검거하기 → 샘플 4칩 → 근거 원재료 티커),
+sample receipt (「근거 원재료」 성분표+제목 → AI 맹점 → next-loop 3단 루프 · 자동 보관), friend-reply 맹점 보강 확인,
+empty match 다시 붙여넣기 폼, 내 검거함(개인 기준선), states, category, /baseline, /question, /chat, /status#gallery,
+at 1440×900 (13장) and 390×844@2x (13장) = 26 PNGs, plus docs/v5-metrics.json (first-fold px 실측).
 """
 from __future__ import annotations
 
@@ -67,13 +67,20 @@ RECEIPT_FOLD_JS = """() => {
   const q = (s) => document.querySelector(s);
   const px = (v) => (v == null ? null : Math.round(v));
   const rec = q('article.receipt'); const nl = q('.next-loop'); const st = q('.stamp');
+  const mix = q('.origin-mix'); const bl = q('.blindspot-line'); const ld = q('.ledger-details');
   const doc = document.documentElement;
   return {
     headerH: px(q('.site-head')?.getBoundingClientRect().height),
     receiptTop: px(rec?.getBoundingClientRect().top),
     stampTop: px(st?.getBoundingClientRect().top), stampBottom: px(st?.getBoundingClientRect().bottom),
+    originMixTop: px(mix?.getBoundingClientRect().top), originMixBottom: px(mix?.getBoundingClientRect().bottom),
+    originMixH: px(mix?.getBoundingClientRect().height),
+    originMixTitles: document.querySelectorAll('.origin-mix-titles li').length,
+    originMixLine: (q('.origin-mix-line')?.innerText || '').trim(),
+    blindspotTop: px(bl?.getBoundingClientRect().top), blindspotBottom: px(bl?.getBoundingClientRect().bottom),
     nextLoopTop: px(nl?.getBoundingClientRect().top), nextLoopBottom: px(nl?.getBoundingClientRect().bottom),
     nextLoopH: px(nl?.getBoundingClientRect().height),
+    ledgerTop: px(ld?.getBoundingClientRect().top),
     overflowX: doc.scrollWidth > window.innerWidth + 1,
     hasAutoVault: !!q('[data-auto-vault]'),
     autoVaultState: (q('#auto-vault-state')?.innerText || '').trim(),
@@ -95,7 +102,7 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8799)
     ap.add_argument("--out", default=str(ROOT / "docs" / "screenshots"))
     ap.add_argument("--url", default="", help="capture the live deployment instead of a local server")
-    ap.add_argument("--metrics", default=str(ROOT / "docs" / "v4-metrics.json"))
+    ap.add_argument("--metrics", default=str(ROOT / "docs" / "v5-metrics.json"))
     args = ap.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -143,10 +150,13 @@ def main() -> int:
             page.screenshot(path=str(out / "desktop-04-pasted-receipt.png"), full_page=True)
             print("POST →", receipt_url[:110])
 
-            # copy button → toast → reply details opens
+            # copy button → toast → reply details opens; share button → navigator.share or clipboard fallback
             page.locator('[data-copy="blind-ask-r"]').first.click()
             page.wait_for_timeout(300)
             print("copy toast:", page.locator("#toast.show").count(), page.inner_text("#toast"))
+            page.locator('[data-share="blind-ask-r"]').first.click()
+            page.wait_for_timeout(300)
+            print("share toast:", page.locator("#toast.show").count(), page.inner_text("#toast"))
 
             # friend reply → 맹점 보강 확인
             page.fill("#reply-r", REPLY)
@@ -221,9 +231,11 @@ def main() -> int:
             metrics["mobileReplyUrl"] = m.url
             m.screenshot(path=str(out / "mobile-04-reply-check.png"))
 
-            # vault on home (auto-saved)
+            # vault on home (auto-saved) — includes the personal baseline line
             m.goto(base + "/", wait_until="networkidle")
             m.wait_for_function("document.querySelectorAll('#vault-list .vault-item').length > 0", timeout=15_000)
+            m.wait_for_timeout(300)
+            metrics["vaultBaselineText"] = m.evaluate("document.getElementById('vault-baseline')?.innerText || ''")
             m.locator("#vault").scroll_into_view_if_needed()
             m.wait_for_timeout(250)
             m.screenshot(path=str(out / "mobile-07-vault.png"))

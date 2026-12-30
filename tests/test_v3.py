@@ -107,8 +107,9 @@ class V3Tests(_ServerCase):
         finally:
             conn.close()
         self.assertIn("이번 주 감별 기준선 · 핵심 3줄", html)
-        self.assertIn(f"{round(f['top1_unanimous_rate'] * 100)}%", html)
-        self.assertIn(f"{f['cit_zero_questions']}/{f['cit_questions']}", html)
+        # v5: 기준선 3줄은 AI-간 비교 대신 인용 행 기준 원재료 수치
+        self.assertIn(f"{round(f['cit_rows_listicle_share'] * 100, 1):g}%", html)
+        self.assertIn(f"{f['cit_rows_public_zero_q']}/{f['n_questions']}", html)
         self.assertIn(f"{round(f['weekly_movement_rate'] * 100)}%", html)
         self.assertIn("100질문", html)
         self.assertIn("600응답", html)

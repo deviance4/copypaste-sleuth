@@ -1,7 +1,7 @@
 """복붙 감별소 — SSR HTML 렌더링 (표준 라이브러리만, 클라이언트 데이터 요청 없음).
 
 감열지 영수증 톤: 종이(#FBF8F1) · 검정 잉크 · 빨간 도장 · 형광펜 <mark> · 점선 구분선.
-표·대시보드·막대그래프·6개 AI 비교표 없이, 원문(형광펜) + 도장 + 영수증 한 장으로만 보여줍니다.
+표·대시보드·막대그래프·6개 AI 나란히 비교표 없이, 원문(형광펜) + 도장 + 영수증 한 장으로만 보여줍니다.
 
 모든 페이지는
   · render_head(title, description, og_image, canonical) 로 페이지마다 다른 head(meta/og/canonical)를
@@ -39,8 +39,8 @@ ACTIONS_URL = "https://github.com/deviance4/copypaste-sleuth/actions/runs/522047
 REFRESH_LOG_URL = "https://github.com/deviance4/copypaste-sleuth/blob/main/docs/refresh-log.md"
 # v4 (S5): static live captures served from /static/shots/ and shown on /status#gallery
 GALLERY_SHOTS = (
-    ("mobile-00-home-first-fold.png", "모바일 390×844 첫 화면 — 설명 블록 0 · 질문 1줄+행동 1줄 → 입력창 → 검거하기 → 샘플 4칩 → 실측 티커"),
-    ("mobile-03-receipt-top.png", "모바일 390×844 영수증 첫 폴드 — 원산지 도장·배수·AI 맹점·근거 3행 → 다음 행동 3단(AI 맹점 채우기)"),
+    ("mobile-00-home-first-fold.png", "모바일 390×844 첫 화면 — 설명 블록 0 · 질문 1줄+행동 1줄 → 입력창 → 검거하기 → 샘플 4칩 → 근거 원재료 티커"),
+    ("mobile-03-receipt-top.png", "모바일 390×844 영수증 첫 폴드 — 원산지 도장·배수 → 「근거 원재료」 성분표+제목 → AI 맹점 → 다음 행동 3단"),
     ("mobile-04-reply-check.png", "모바일 390×844 친구 답장 맹점 보강 확인 — 단점·가격·취향·용도 있음/없음 나란히(사실만)"),
     ("mobile-06-empty-match.png", "모바일 390×844 매칭 0건 빈 결과 — 샘플로 보기 + 바로 입력하는 다시 붙여넣기 폼"),
     ("desktop-07-state-error.png", "데스크톱 1440×900 오류 폴백 — SQLite 오류 배너 + 공개 시드 폴백"),
@@ -115,6 +115,7 @@ def render_head(title: str, description: str, og_image: str, canonical: str, *,
 <meta name="twitter:image" content="{esc(og_image)}">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#FBF8F1">
+<link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 {extra}"""
@@ -389,7 +390,7 @@ def _ai_excerpt_html(res: dict, week: str) -> str:
 
 
 def _actions_html(res: dict, *, week: str, receipt_url: str, receipt_id: str, uid: str,
-                  show_open: bool = True) -> str:
+                  show_open: bool = True, reply_checked: bool = False) -> str:
     qs = (res.get("blind_ask") or {}).get("lines") or res["follow_ups"]
     ask_ol = "".join(f"<li>{esc(q)}</li>" for q in qs)
     ask_plain = "\n".join(f"{i + 1}. {q}" for i, q in enumerate(qs))
@@ -415,7 +416,7 @@ def _actions_html(res: dict, *, week: str, receipt_url: str, receipt_id: str, ui
         alts_html = '<p class="muted">동시 언급·대안 브랜드 기록이 없어요.</p>'
     open_btn = (f'<a class="btn btn-ghost" href="{esc(receipt_url)}">이 영수증 주소 열기</a>'
                 if (receipt_url and show_open) else "")
-    payload = sleuth_mod.vault_payload({**res, "id": receipt_id})
+    payload = sleuth_mod.vault_payload({**res, "id": receipt_id}, reply_checked=reply_checked)
     vault_json = esc(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
     nri = next_refresh_info(week)
     memo_html = ""
@@ -519,7 +520,10 @@ def _next_loop_html(res: dict, *, week: str, receipt_id: str, uid: str, is_sampl
           <p class="loop-step-title">AI가 빠뜨린 조건 되묻기 — 3줄 질문 복사</p>
           {basis_html}
           <textarea id="blind-ask-{esc(uid)}" class="copy-src" readonly hidden>{esc(ask_plain)}</textarea>
-          <button type="button" class="btn btn-primary btn-big btn-block" data-copy="blind-ask-{esc(uid)}" data-open-reply="1" data-toast="AI 맹점 되묻기 3줄을 복사했습니다">AI 맹점 되묻기 3줄 복사</button>
+          <div class="loop-ask-btns">
+            <button type="button" class="btn btn-primary btn-big" data-copy="blind-ask-{esc(uid)}" data-open-reply="1" data-toast="AI 맹점 되묻기 3줄을 복사했습니다">AI 맹점 되묻기 3줄 복사</button>
+            <button type="button" class="btn btn-big" data-share="blind-ask-{esc(uid)}" data-share-title="복붙 감별소 — AI 맹점 되묻기 3줄" data-toast="카톡 공유 시트로 보냈습니다">카톡으로 보내기</button>
+          </div>
         </div></li>
         <li class="loop-step"><span class="step-n" aria-hidden="true">2</span><div class="loop-step-body">
           <details class="reply-check">
@@ -584,16 +588,50 @@ def _reply_verify_html(reply_check: dict, parent_token: str) -> str:
   </section>"""
 
 
+def pct1(k, n) -> str:
+    try:
+        return f"{round(k / n * 100, 1):g}%" if n else "—"
+    except (TypeError, ZeroDivisionError):
+        return "—"
+
+
+def _origin_mix_html(res: dict, week: str) -> str:
+    """v5 (S2) M1 「근거 원재료」 성분표 — 영수증 첫 폴드 상단. 매칭 질문이나 인용 행이 없으면 숨긴다."""
+    mix = res.get("origin_mix")
+    if not mix or not mix.get("n") or not mix.get("slug"):
+        return ""
+    n = int(mix.get("n") or 0)
+    k = int(mix.get("listicle") or 0)
+    nv = int(mix.get("naver") or 0)
+    pub = int(mix.get("public") or 0)
+    pub_txt = f"공공기관 {pub}건" + (f"({pct1(pub, n)})" if pub else "")
+    titles = [t for t in (mix.get("titles") or []) if isinstance(t, dict) and t.get("title")][:3]
+    titles_html = ""
+    if titles:
+        items = "".join(
+            f'<li>「{esc(t["title"])}」'
+            + (f' <span class="mix-dom mono">{esc(t.get("domain") or "")}</span>' if t.get("domain") else "")
+            + "</li>" for t in titles)
+        titles_html = ('<p class="origin-mix-label">AI 응답에 참고 출처로 달린 공개 문서 제목 예시</p>'
+                       f'<ol class="origin-mix-titles">{items}</ol>')
+    return f"""
+  <section class="block origin-mix" aria-label="근거 원재료">
+    <p class="origin-mix-line"><strong>근거 원재료</strong> · 이 질문에 AI들이 근거로 단 글 <span class="mono">{n}건</span> 중 순위·추천글 <span class="mono">{k}건({pct1(k, n)})</span> · 네이버 계열 <span class="mono">{nv}건({pct1(nv, n)})</span> · {esc(pub_txt)}</p>
+    {titles_html}
+    <p class="origin-mix-links"><a href="/question/{esc(mix['slug'])}">질문 기준선 →</a> <span class="src">측정 주 {esc(week)} · 출처: GenRank.com</span></p>
+    <p class="origin-mix-note">표시된 제목은 측정 시점 AI 응답의 공개 인용 메타데이터이며, 개별 게시물의 신뢰성이나 상업성을 판단하지 않습니다.</p>
+  </section>"""
+
+
 def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str, is_sample: bool = False) -> str:
-    """v4 첫 폴드: 원산지 도장 + 기준선 배수 판정 1줄(GenRank 링크 옆) + AI 맹점 1줄 + 전표 근거 3행 + 다음 행동 3단(AI 맹점 채우기)."""
+    """v5 첫 폴드: 원산지 도장 + 기준선 배수 판정 1줄 + 「근거 원재료」 성분표 + AI 맹점 1줄 + 다음 행동 3단.
+    겹침 배수 상세(verdict-sub)는 접힌 상세로, 감정 근거 3행은 접힌 <details>로 내려 첫 폴드(390×844)를 지킨다."""
     stamp = res.get("stamp") or {}
     verdict = res.get("verdict") or {}
     origin = res.get("origin") or {}
     blind = res.get("blindspot") or {}
     corpus = res.get("corpus") or {}
     echo = res.get("echo", 0)
-    f_all_diff = corpus.get("top1_all_different_count")
-    n_q = corpus.get("n_questions") or 0
     o_label = origin.get("stamp_label") or "지문 미검출"
     o_surface = origin.get("stamp_surface") or ""
     if verdict.get("available") and verdict.get("mult") is not None:
@@ -620,46 +658,26 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str, is_sample:
         o_val = f"{origin.get('confidence')} · {origin['evidence'][0]}"
     else:
         o_val = "지문 미검출 — 실측 기준선 대조만"
-    qs = verdict.get("q_stats") or {}
-    if verdict.get("question_matched"):
-        try:
-            hist = json.loads(qs.get("top1_vote_hist") or "{}")
-        except (TypeError, ValueError):
-            hist = {}
-        distinct = next(iter(hist.keys()), None)
-        if distinct == "6":
-            agree_txt = "이 질문 6개 AI가 꼽은 1위 6개 모두 다름"
-        elif distinct == "1":
-            agree_txt = "이 질문 6표면 1위 모두 일치"
-        elif distinct:
-            agree_txt = f"이 질문 {distinct}개 표면이 서로 다른 1위"
-        else:
-            agree_txt = "이 질문 1위 기록 없음"
-        if qs.get("cit_zero"):
-            cit_txt = "공통 인용 도메인 0개"
-        else:
-            cit_txt = f"공통 인용 도메인 {qs.get('cit_intersection', 0)}개"
-        all_diff_txt = (f" · 전체 1위 제각각 {f_all_diff}/{n_q}" if f_all_diff is not None else "")
-        c_val = f"{agree_txt} · {cit_txt}{all_diff_txt}"
-    else:
-        c_val = (f"전체 6표면 1위 완전 합의 {pct_round(verdict.get('top1_unanimous_rate', corpus.get('top1_unanimous_rate')))}"
-                 f" · 공통 인용 도메인 0개 질문 {verdict.get('cit_zero_questions', corpus.get('cit_zero_questions'))}"
-                 f"/{verdict.get('cit_questions', corpus.get('cit_questions'))}"
-                 + (f" · 1위 제각각 {f_all_diff}/{n_q}" if f_all_diff is not None else ""))
+    # v5: 합의 실측(AI-간 비교) 행은 /baseline 「참고: AI 간 비교 지표」로 내리고, 인용행 기준 근거 기준선으로 교체
+    c_total = int(corpus.get("cit_rows_total") or 0)
+    c_val = (f"AI 응답 인용 {c_total:,}건 중 순위·추천글 {pct_round(corpus.get('cit_rows_listicle_share'))}"
+             f" · 네이버 계열 {pct_round(corpus.get('cit_rows_naver_share'))}"
+             f" · 공공기관 {pct_round(corpus.get('cit_rows_public_share'))}({corpus.get('cit_rows_public', 0)}건)")
     brands = res.get("brands") or []
     moved = sum(1 for b in brands if (b.get("movement") or {}).get("flip") or (b.get("movement") or {}).get("shift"))
     s_val = (f"적출 브랜드 {moved}/{len(brands)}곳 이번 주 순위 변동"
-             f" · 인용 제목 리스트클 {pct_round(corpus.get('listcle_share'))}")
+             f" · 전체 TOP10 순위 변동 {pct_round(corpus.get('weekly_movement_rate'))}")
     ledger = f"""
-  <section class="block ledger-block" aria-label="감정 근거 3행">
-    <ul class="ledger">
-      <li><span class="ledger-k">지문 근거</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(o_val)}</span></li>
-      <li><span class="ledger-k">합의 실측</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(c_val)}</span></li>
-      <li><span class="ledger-k">유통기한</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(s_val)}</span></li>
-    </ul>
-  </section>"""
-    payload = sleuth_mod.vault_payload({**res, "id": receipt_id})
-    vault_json = esc(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+  <details class="ledger-details">
+    <summary>감정 근거 3행 펼치기 <span class="label-sub">지문 근거 · 근거 기준선 · 유통기한</span></summary>
+    <section class="block ledger-block" aria-label="감정 근거 3행">
+      <ul class="ledger">
+        <li><span class="ledger-k">지문 근거</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(o_val)}</span></li>
+        <li><span class="ledger-k">근거 기준선</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(c_val)}</span></li>
+        <li><span class="ledger-k">유통기한</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(s_val)}</span></li>
+      </ul>
+    </section>
+  </details>"""
     verdict_slug = verdict.get("question_slug")
     verdict_cat = verdict.get("category_key")
     q_links = ""
@@ -670,11 +688,13 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str, is_sample:
                    f'{ext_q} <span class="ext-cat">{ext_c}</span></p>')
     elif verdict.get("available") and verdict_cat:
         q_links = (f'<p class="verdict-links">{_ext(genrank_category_url(verdict_cat), "GenRank.com 카테고리 ↗")}</p>')
-    legacy_score = (f'<details class="legacy-score"><summary>참고 지수 펼치기</summary>'
+    legacy_score = (f'<details class="legacy-score"><summary>참고 지수·겹침 배수 상세 펼치기</summary>'
+                    f'<p class="verdict-sub mono">{esc(v_sub)}</p>'
                     f'<p class="stamp-summary"><span class="mono">참고 순열 복붙 지수 {echo}/100 · '
                     f'{esc(stamp.get("label"))}</span></p>'
                     f'<p class="legacy-note">기존 v2 추정 지수(0–100, 공식 GenRank 점수 아님) — '
                     f'이 영수증의 주인공 판정은 위 원산지 도장과 실측 기준선 배수입니다.</p></details>')
+    mix_html = _origin_mix_html(res, week)
     actions = _next_loop_html(res, week=week, receipt_id=receipt_id, uid=uid, is_sample=is_sample)
     return f"""
   <div class="stamp-row origin-row">
@@ -684,13 +704,13 @@ def _v3_top_block(res: dict, *, week: str, receipt_id: str, uid: str, is_sample:
     </div>
     <div class="verdict-col">
       <p class="verdict-line"><strong>{esc(v_line)}</strong></p>
-      <p class="verdict-sub mono">{esc(v_sub)}</p>
       {q_links}
     </div>
   </div>
+  {mix_html}
   {blind_html}
-  {ledger}
   {actions}
+  {ledger}
   {legacy_score}"""
 
 
@@ -712,7 +732,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     stamp = res["stamp"]
     auto_attr = ""
     if not is_sample and rid and res.get("matched_count", 0) > 0:
-        payload = sleuth_mod.vault_payload({**res, "id": rid})
+        payload = sleuth_mod.vault_payload({**res, "id": rid}, reply_checked=reply_check is not None)
         auto_attr = f' data-auto-vault="{esc(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))}"'
     reply_html = _reply_verify_html(reply_check, parent_token or "") if reply_check is not None else ""
     if res["matched_count"] == 0:
@@ -777,7 +797,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     <h3 class="block-title">원산지 표면 지문 1줄</h3>
     <p class="fingerprint">{esc(origin.get("line") or "")}</p>
     <ul class="origin-evidence">{''.join(f'<li>{esc(e)}</li>' for e in (origin.get("evidence") or []))}</ul>
-    <p class="block-note">지문 일치는 원산지 추정 신호이며 복붙 여부를 판정하지 않습니다. 지문은 표면 하나만 적고, 6개 AI 비교표가 아닙니다.</p>
+    <p class="block-note">지문 일치는 원산지 추정 신호이며 복붙 여부를 판정하지 않습니다. 지문은 표면 하나만 적고, 6개 AI를 나란히 견주는 비교표가 아닙니다.</p>
     <p class="match-links"><a href="/baseline">이번 주 감별 기준선 전표 →</a> <span class="src">출처: GenRank.com · 측정 주 {esc(week)}</span></p>
   </section>
   <hr class="dash">
@@ -786,7 +806,7 @@ def receipt_html(res: dict, *, week: str, receipt_url: str, uid: str, is_sample:
     {_badges_html(res, week)}
   </section>
   <hr class="dash">
-  {_actions_html(res, week=week, receipt_url=receipt_url, receipt_id=rid, uid=uid, show_open=show_open_link)}
+  {_actions_html(res, week=week, receipt_url=receipt_url, receipt_id=rid, uid=uid, show_open=show_open_link, reply_checked=reply_check is not None)}
   {_fineprint_html(week)}
   <footer class="receipt-foot">
     {_receipt_refresh_html(week)}
@@ -824,28 +844,49 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
     <p class="vault-meta mono" id="vault-meta">저장 <span id="vault-count">0</span>건 · 다음 측정 주 {esc(nri['next_week_at'])} · {esc(nri['dday'])}</p>
   </div>
   <p class="vault-recheck mono" id="vault-recheck" hidden></p>
+  <p class="vault-baseline" id="vault-baseline" hidden></p>
   <p class="vault-copy">추적 {_f0.get('weekly_categories')}개 카테고리 TOP10의 {pct_round(_f0.get('weekly_movement_rate'))}가 1주 만에 순위가 바뀝니다({_f0.get('weekly_moved')}/{_f0.get('weekly_rows')}) · 1위 교체 {_f0.get('weekly_top1_flips')}/{_f0.get('weekly_categories')} 카테고리. 저장한 추천은 다음 주에 자동 재대조됩니다.</p>
   <p class="vault-empty" id="vault-empty">아직 없음 — 영수증에서 [검거함에 보관]을 누르면 여기에 쌓입니다. (이 기기의 브라우저에만 저장 · 서버 전송 0)</p>
   <ul class="vault-list" id="vault-list"></ul>
   <noscript><p class="vault-empty">내 검거함은 브라우저 저장소(localStorage)를 쓰므로 JavaScript가 필요합니다.</p></noscript>
 </section>"""
     f = index.findings or {}
+    c_total = int(f.get("cit_rows_total") or 0)
+    c_listicle = int(f.get("cit_rows_listicle") or 0)
+    c_pub = int(f.get("cit_rows_public") or 0)
     baseline_teaser = f"""
 <section class="block baseline-teaser" id="baseline-teaser" aria-labelledby="baseline-h">
   <h2 id="baseline-h" class="block-title">이번 주 감별 기준선 · 핵심 3줄</h2>
   <ul class="ledger">
-    <li><span class="ledger-k">① 6표면 1위 완전 합의</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{pct_round(f.get('top1_unanimous_rate'))} ({f.get('top1_unanimous_count')}/{f.get('n_questions')}) · 4곳 이상 합의조차 없는 질문 {pct_round(f.get('no_majority_rate'))}</span></li>
-    <li><span class="ledger-k">② 6표면 공통 인용 도메인</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">0개 질문 {f.get('cit_zero_questions')}/{f.get('cit_questions')} · 질문당 인용 도메인 합집합 평균 {f.get('cit_union_mean', 0):g}개</span></li>
+    <li><span class="ledger-k">① 인용 {c_total:,}건 중 순위·추천글</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{pct_round(f.get('cit_rows_listicle_share'))} ({c_listicle:,}건) · 질문 {f.get('cit_rows_listicle_half_q')}/{f.get('n_questions')}은 절반 이상</span></li>
+    <li><span class="ledger-k">② 공공기관 인용</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{pct_round(f.get('cit_rows_public_share'))} ({c_pub}건) · 인용 0건 질문 {f.get('cit_rows_public_zero_q')}/{f.get('n_questions')}</span></li>
     <li><span class="ledger-k">③ 1주 만에 순위 변동</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">TOP10 {pct_round(f.get('weekly_movement_rate'))} · 1위 교체 {f.get('weekly_top1_flips')}/{f.get('weekly_categories')} 카테고리</span></li>
   </ul>
   <p class="baseline-link"><a href="/baseline">감별 기준선 전표 전체 보기 →</a> <span class="src">출처: GenRank.com · 측정 주 {esc(week)} · {f.get('n_questions')}질문 {f.get('n_responses')}응답</span></p>
 </section>"""
+    _ex_labels = {"running-shoes-beginners-ko": "러닝화 입문", "pets-cat-food-best-wet-food": "고양이 습식"}
+    _ex_links = []
+    for _m in f.get("cit_rows_examples") or []:
+        _slug = _m.get("slug")
+        if not _slug:
+            continue
+        _lbl = _ex_labels.get(_slug) or (_m.get("question") or _slug)[:14]
+        _ex_links.append(f'<a class="ticker-q" href="/question/{esc(_slug)}">{esc(_lbl)} {pct_round(_m.get("share"))}</a>')
+    ex_txt = " · ".join(_ex_links)
+    how_ex = ""
+    _ex_rows = f.get("cit_rows_examples") or []
+    if _ex_rows:
+        _mx = index.citation_mix.get(_ex_rows[0].get("slug")) or {}
+        if _mx.get("n"):
+            how_ex = (f"이 질문에 AI들이 근거로 단 글 {_mx['n']}건 중 순위·추천글 {_mx['listicle']}건"
+                      f"({pct1(_mx['listicle'], _mx['n'])}) · 네이버 계열 {_mx['naver']}건({pct1(_mx['naver'], _mx['n'])})"
+                      f" · 공공기관 {_mx['public']}건")
     ticker = f"""
-<p class="fact-ticker"><a href="/baseline">같은 질문에 6개 AI가 겹쳐 인용한 출처는 {f.get('cit_zero_questions')}/{f.get('cit_questions')} 질문에서 0곳 — <mark class="hl">‘AI가 다 추천한다’는 말은 실측상 성립하지 않습니다</mark> · 1위가 6개 다 다른 질문 {f.get('top1_all_different_count')}/{f.get('n_questions')} · 단점을 한 곳도 안 꺼낸 질문 {f.get('blindspot_zero_questions')}/{f.get('n_questions')} →</a></p>"""
+<p class="fact-ticker"><span class="ticker-text">{f.get('n_responses')}개 AI 응답에 달린 근거 출처 <strong class="mono">{c_total:,}건</strong> 중 ‘best·TOP·추천’ 순위글 <mark class="hl">{pct_round(f.get('cit_rows_listicle_share'))}</mark> · 네이버 계열 {pct_round(f.get('cit_rows_naver_share'))} · 공공기관은 {pct_round(f.get('cit_rows_public_share'))}({c_pub}건)뿐 — 예: {ex_txt}</span> <a class="ticker-more" href="/baseline">기준선 전표 →</a></p>"""
     return f"""
 <section class="hook">
   <h1 class="hook-title">친구가 카톡으로 보낸 그 추천, <span class="mark">어느 AI가 쓴 문장일까?</span></h1>
-  <p class="hook-action">추천 문장 붙여넣기 → AI 출처·맹점 영수증 3초</p>
+  <p class="hook-action">추천 문장 붙여넣기 → AI가 근거로 단 글·맹점 영수증 3초</p>
 </section>
 
 <form class="sleuth-form" method="post" action="/sleuth" id="sleuth-form" aria-label="추천 문장 검거">
@@ -880,15 +921,15 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
 {mode_tabs}
 
 <section class="how" id="how" aria-labelledby="how-h">
-  <p class="hook-kicker mono">6개 AI 실측 기준선 · 문장 원산지 포렌식</p>
+  <p class="hook-kicker mono">AI가 근거로 단 글 · 문장 원산지 포렌식</p>
   <h2 id="how-h">검거 영수증은 이렇게 나옵니다</h2>
-  <p class="hook-sub how-intro">6개 AI 실제 답변 실측 기준선과 표면 지문으로 원산지·출처 성격·AI 맹점을 감정해 감열지 <strong>영수증</strong>으로 찍어드립니다. 출처: GenRank.com · 측정 주 {esc(week)}.</p>
+  <p class="hook-sub how-intro">추천 문장의 원재료(AI들이 근거로 단 실제 웹 문서)를 역추적해 근거 원재료 성분표·원산지 도장·AI 맹점을 감열지 <strong>영수증</strong>으로 찍어드립니다. 출처: GenRank.com · 측정 주 {esc(week)}.</p>
   <ol class="how-list">
+    <li><strong>근거 원재료 성분표 — 영수증 첫 폴드</strong> — 매칭된 질문에서 AI들이 근거로 단 글(인용 행)을 세어 <span class="mono">{esc(how_ex)}</span>처럼 찍고, AI 응답에 참고 출처로 달린 공개 문서 제목 예시 2~3개를 함께 보여줍니다. 전체 기준선은 인용 {c_total:,}건 중 순위·추천글 {pct_round(f.get('cit_rows_listicle_share'))} · 네이버 계열 {pct_round(f.get('cit_rows_naver_share'))} · 공공기관 {pct_round(f.get('cit_rows_public_share'))}({c_pub}건, 인용 0건 질문 {f.get('cit_rows_public_zero_q')}/{f.get('n_questions')})이고, 질문별 수치와 같은 인용 행 분모를 씁니다. 분류는 제목에 best·top·추천·순위·비교가 든 글 / domain에 naver.com / citation type public — 기계적 규칙만 씁니다.</li>
     <li><strong>원산지 포렌식 — 도장·판정 1줄</strong> — 붙여넣은 문장의 브랜드가 GenRank.com AI 추천 순위와 겹치는 정도(이 문장 A%)를 그 질문의 실측 기준선(6표면 TOP3 Jaccard 평균 B%)과 비교해 <strong>배수</strong>로 보여주고, 3단 표면 지문(하드 → 복합 양식 → 단일 표면 독점 브랜드)으로 원산지를 확정/유력/참고 등급으로 찍습니다. 지문 일치는 원산지 추정 신호이며 복붙 여부를 판정하지 않습니다.</li>
-    <li><strong>AI 맹점 경보 1줄</strong> — 매칭된 질문의 6표면 답변 중 단점·주의·아쉬·한계·부족을 언급한 표면 수를 실측 카운트로만 표시합니다. 없는 단점을 지어내지 않고, 0건이면 전체 평균과 함께 “내 예산·용도는 묻지 않은 추천”이라고 알려줍니다.</li>
-    <li><strong>감정 근거 3행 · 형광펜 원문</strong> — 지문 근거 / 합의 실측(1위가 서로 다른지·공통 인용 도메인 0개) / 유통기한(적출 브랜드 순위 변동·리스트클 제목 비중)을 감열지 전표 행으로 적고, 원문은 4줄로 접어 첫 폴드에 모두 들어오게 합니다.</li>
-    <li><strong>경보 배지 · 참고 순열 복붙 지수</strong> — 0~100 복붙 지수는 주인공에서 내려 참고로만 둡니다. 경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다.</li>
-    <li><strong>바로 할 일</strong> — ① 되묻기 질문 3줄 복사 ② 검거 영수증 링크·이미지(1200×630) 공유 ③ 동시 언급·대안 브랜드 열기 ④ 검거함에 보관(localStorage, 무로그인) · 매주 일요일 재검거 알림(.ics) ⑤ 후속 답장 대조 메모. /chat의 카톡 단톡방 .txt 통째 검거는 브라우저에서만 처리(서버 전송 0B)합니다.</li>
+    <li><strong>AI 맹점 경보 1줄 · 감정 근거 3행</strong> — 매칭된 질문의 6표면 답변 중 단점·주의·아쉬·한계·부족을 언급한 표면 수를 실측 카운트로만 표시합니다. 근거 기준선(인용 {c_total:,}건 중 순위·추천글 {pct_round(f.get('cit_rows_listicle_share'))} · 공공기관 {pct_round(f.get('cit_rows_public_share'))})과 유통기한(적출 브랜드 순위 변동)은 접힌 감정 근거 3행에 적습니다.</li>
+    <li><strong>「AI 맹점 채우기」 2턴 루프 · 기기 기능</strong> — ① 이 질문의 AI 답변이 빠뜨린 조건을 되묻기 3줄로 만들어 <strong>복사</strong>하거나 <span class="mono">navigator.share</span>로 카톡 <strong>공유 시트</strong>에 바로 보냅니다(미지원 브라우저는 클립보드 복사로 자동 폴백) → ② 친구 답장을 붙여넣으면 단점·예산·취향·용도 있음/없음을 사실만 나란히 판독 → ③ 열면 이 기기 검거함에 자동 보관·일요일 재검거(<span class="mono">.ics</span>). 홈 화면에 추가(PWA <span class="mono">manifest.webmanifest</span>·<span class="mono">share_target</span>)하면 공유 시트로 받은 추천 문장을 바로 검거합니다.</li>
+    <li><strong>검거함 개인 기준선 · 경보 배지 · 참고 지수</strong> — 검거함이 쌓이면 <strong>내 기준선</strong>(누적 N건 · AI 지문 확정/유력 K건(%) · 최다 브랜드 n번 · 답장 보강 R건, 3건 미만이면 “기준선까지 N건 남음”)이 자랍니다(localStorage · 서버 전송 0). 경보 배지는 독주(상위 3곳 점수의 1위 점유율 ≥55%) · 초박빙(1·2위 차 &lt;1%) · 문어발(2개 이상 분야 TOP3) · 질문 하나 독식(최상위 질문 4주 언급률 ≥90%) 중 실제 수치가 있을 때만 붙습니다. /chat의 카톡 단톡방 .txt 통째 검거는 브라우저에서만 처리(서버 전송 0B)합니다.</li>
   </ol>
   <p class="hint">상태 재현: <a href="/?state=empty">빈 결과 (?state=empty)</a> · <a href="/?state=slow">느린 응답 (?state=slow)</a> · <a href="/?state=error">오류 폴백 (?state=error)</a> · <a href="/status">데이터 출처·상태</a></p>
   <p class="hint">측정 주 {esc(week)} · 출처: GenRank.com 공개 API v2 · 페이지별 데이터 원문 링크는 모든 수치 곁에 인라인으로 붙습니다.</p>
@@ -896,14 +937,24 @@ def home_body(index, sample_results: list[tuple[dict, dict]], week: str, state: 
 
 
 # -------------------------------------------------------------------- chat
-def chat_page_body(week: str, site_url: str = "") -> str:
+def chat_page_body(week: str, site_url: str = "", findings: dict | None = None) -> str:
     """S3: 카톡 단톡방 .txt 통째 로컬 검거 페이지 (파싱·매칭·렌더 모두 브라우저, 서버 전송 0B)."""
+    f = findings or {}
+    c_total = int(f.get("cit_rows_total") or 0)
+    mat_line = ""
+    if c_total:
+        mat_line = (f'<p class="origin-mix-line chat-material-line"><strong>AI 추천의 원재료</strong> — '
+                    f'이 방의 추천을 가른 AI 근거 출처 <span class="mono">{c_total:,}건</span> 중 순위·추천글 '
+                    f'<span class="mono">{pct_round(f.get("cit_rows_listicle_share"))}</span> · 네이버 계열 '
+                    f'{pct_round(f.get("cit_rows_naver_share"))} · 공공기관 {pct_round(f.get("cit_rows_public_share"))}'
+                    f'({int(f.get("cit_rows_public") or 0)}건)</p>')
     return """
 <article class="chat-page">
   <header class="page-head">
     <p class="kicker"><span class="week-badge">로컬 처리</span> · 카톡 대화방 내보내기(.txt) · 측정 주 """ + esc(week) + """ · 출처: GenRank.com</p>
     <h1>카톡 단톡방 통째 검거</h1>
     <p class="lead">카톡 대화방 <strong>내보내기(.txt)</strong> 파일을 고르면 <strong>브라우저 안에서만</strong> 읽어, 화자별 <strong>순위 그대로 나열</strong> · <strong>질문→답장 2분 내 장문</strong> · <strong>링크 패턴</strong> · <strong>최다 언급 브랜드</strong>를 감열지 영수증으로 찍어드립니다. 파일 내용은 서버로 보내지 않습니다(전송 0B).</p>
+    """ + mat_line + """
   </header>
   <nav class="mode-tabs" aria-label="검거 방식 선택">
     <a class="mode-tab" href="/">문장 1개</a>
@@ -1111,7 +1162,7 @@ def brand_body(index, name: str, week: str, site_url: str) -> str | None:
     <hr class="dash">
     <h2 class="block-title">표면 지문 1줄</h2>
     <p class="fingerprint">{esc(fp["line"])}</p>
-    <p class="block-note">6개 AI 비교표가 아니라, 이 브랜드가 가장 자주 언급된 AI 답변 표면 하나만 적었어요.</p>
+    <p class="block-note">6개 AI를 나란히 견주는 비교표가 아니라, 이 브랜드가 가장 자주 언급된 AI 답변 표면 하나만 적었어요.</p>
     <hr class="dash">
     <h2 class="block-title">질문별 최근 4주 언급률</h2>
     <ul class="plain-list">{q_items or '<li>—</li>'}</ul>
@@ -1227,25 +1278,59 @@ def question_body(index, slug: str, week: str) -> tuple[str, str, str] | None:
     if baseline.get("top1_majority4"):
         _fq = index.findings or {}
         maj_txt = f" · 4곳 이상 합의(완전 합의 포함) {pct_round(_fq.get('top1_majority4_rate'))}"
+    # v5 (S6): 본문 전면은 「근거 원재료」 — 표면·맹점 실측 기준선은 접힌 참고 절로 내린다
+    mix = index.citation_mix.get(slug)
+    material_section = ""
+    lead = (f"이 질문 1건에 대한 6표면 AI 답변 실측 기준선입니다 — {esc(agree)} · 공통 인용 도메인 {cit_inter}개 · "
+            f"표면 간 겹침(Jaccard) 평균 {pct_round(jac)}.")
+    if mix and mix.get("n"):
+        mn = int(mix["n"])
+        mk = int(mix.get("listicle") or 0)
+        mnv = int(mix.get("naver") or 0)
+        mp = int(mix.get("public") or 0)
+        pub_txt = f"공공기관 {mp}건" + (f"({pct1(mp, mn)})" if mp else "")
+        m_titles = [t for t in (mix.get("titles") or []) if isinstance(t, dict) and t.get("title")][:3]
+        m_items = "".join(
+            f'<li>「{esc(t["title"])}」'
+            + (f' <span class="mix-dom mono">{esc(t.get("domain") or "")}</span>' if t.get("domain") else "")
+            + "</li>" for t in m_titles)
+        m_t_html = (('<p class="origin-mix-label">AI 응답에 참고 출처로 달린 공개 문서 제목 예시</p>'
+                     f'<ol class="origin-mix-titles">{m_items}</ol>') if m_items else "")
+        lead = (f"AI 추천의 원재료 — 이 질문에 AI들이 근거로 단 글 <strong>{mn}건</strong> 중 순위·추천글 "
+                f"<strong>{mk}건({pct1(mk, mn)})</strong> · 네이버 계열 {mnv}건({pct1(mnv, mn)}) · {esc(pub_txt)}. "
+                "실제 글 제목 예시와 함께 봅니다.")
+        material_section = f"""
+  <section class="receipt sheet" aria-label="근거 원재료">
+    <h2 class="block-title">근거 원재료 <span class="label-sub">AI 응답 인용 행 {mn}건 기준 · 측정 주 {esc(week)}</span></h2>
+    <p class="origin-mix-line">이 질문에 AI들이 근거로 단 글 <span class="mono">{mn}건</span> 중 순위·추천글 <span class="mono">{mk}건({pct1(mk, mn)})</span> · 네이버 계열 <span class="mono">{mnv}건({pct1(mnv, mn)})</span> · {esc(pub_txt)}</p>
+    {m_t_html}
+    <p class="origin-mix-note">표시된 제목은 측정 시점 AI 응답의 공개 인용 메타데이터이며, 개별 게시물의 신뢰성이나 상업성을 판단하지 않습니다.</p>
+    <p class="block-note">분류 기준: 제목에 best·top·추천·순위·비교가 들어간 글(대소문자 무시)을 ‘순위·추천글’로, domain에 naver.com이 든 인용을 ‘네이버 계열’로, citation type이 public인 인용을 ‘공공기관’으로 셉니다.</p>
+    <p class="src">출처: GenRank.com · 측정 주 {esc(week)} · {esc(q_text)}</p>
+  </section>"""
     body = f"""
 <article class="page">
   <header class="page-head">
     <p class="kicker"><span class="week-badge">질문</span> 측정 주 {esc(week)} · {n_surf}표면 응답 · 출처: GenRank.com</p>
     <h1>“{esc(q_text)}”</h1>
-    <p class="lead">이 질문 1건에 대한 6표면 AI 답변 실측 기준선입니다 — {esc(agree)} · 공통 인용 도메인 {cit_inter}개 · 표면 간 겹침(Jaccard) 평균 {pct_round(jac)}.</p>
+    <p class="lead">{lead}</p>
     <p class="match-links"><a class="btn btn-primary btn-sm" href="/#sleuth-form">이 질문 추천 문장 바로 검거하기</a> {_ext(genrank_question_url(slug), "GenRank.com 질문 페이지 →")} <a href="/baseline">감별 기준선 전표 →</a></p>
   </header>
-  <section class="receipt sheet" aria-label="질문 실측 기준선">
-    <h2 class="block-title">이 질문의 실측 기준선</h2>
-    <ul class="ledger">
-      <li><span class="ledger-k">1위 합의</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(agree)}{maj_txt}</span></li>
-      <li><span class="ledger-k">표면 TOP3 겹침</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">표면 간 겹침(Jaccard) 평균 {pct_round(jac)} · 단일 표면 전용 {pct_round(single_share)}</span></li>
-      <li><span class="ledger-k">인용 도메인</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">공통 {cit_inter}개 · 합집합 {cit_union}개</span></li>
-      <li><span class="ledger-k">AI 맹점</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(blind_txt)}</span></li>
-      {cond_row}
-    </ul>
-    <p class="src">출처: GenRank.com · 측정 주 {esc(week)} · {esc(q_text)}</p>
-  </section>
+  {material_section}
+  <details class="q-baseline">
+    <summary>이 질문의 실측 기준선 펼치기 <span class="label-sub">표면 지문 · 인용 도메인 · AI 맹점 · 조건 언급</span></summary>
+    <section class="receipt sheet" aria-label="질문 실측 기준선">
+      <h2 class="block-title">이 질문의 실측 기준선</h2>
+      <ul class="ledger">
+        <li><span class="ledger-k">1위 합의</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(agree)}{maj_txt}</span></li>
+        <li><span class="ledger-k">표면 TOP3 겹침</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">표면 간 겹침(Jaccard) 평균 {pct_round(jac)} · 단일 표면 전용 {pct_round(single_share)}</span></li>
+        <li><span class="ledger-k">인용 도메인</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">공통 {cit_inter}개 · 합집합 {cit_union}개</span></li>
+        <li><span class="ledger-k">AI 맹점</span><span class="ledger-dots" aria-hidden="true"></span><span class="ledger-v">{esc(blind_txt)}</span></li>
+        {cond_row}
+      </ul>
+      <p class="src">출처: GenRank.com · 측정 주 {esc(week)} · {esc(q_text)}</p>
+    </section>
+  </details>
   {ov_section}
   <nav class="pager"><a href="/">← 다른 문장 검거하기</a><a href="/baseline">기준선 전표</a><a href="/status">데이터 출처·상태</a></nav>
 </article>"""
@@ -1307,7 +1392,7 @@ def baseline_body(index, week: str) -> str:
          exc_link),
         ("⑥ 인용 URL 제목 중 리스트클",
          f"{pct_round(f.get('listcle_share'))} ({f.get('listcle_count')}/{f.get('listcle_total')})"
-         " — best·top·추천·순위·비교가 들어간 제목",
+         " — 고유 URL 기준 · best·top·추천·순위·비교가 들어간 제목",
          cat_link + cat_ext),
         ("⑦ 도메인 점유 · 전 카테고리 등장",
          f"상위 10개 도메인 점유 {pct_round(f.get('top10_domain_share'))} (도메인 {f.get('domain_count')}개)"
@@ -1328,13 +1413,47 @@ def baseline_body(index, week: str) -> str:
         f'<span class="ledger-v">{esc(v)}</span>'
         + (f' <span class="ledger-src">{lk}</span>' if lk else "") + '</li>'
         for k, v, lk in rows)
+    # v5 (S6): 새 1번 절 「AI 추천의 원재료」 — 인용 행 분모 하나로 통일 (수치는 findings_snapshot)
+    c_total = int(f.get("cit_rows_total") or 0)
+    c_lis = int(f.get("cit_rows_listicle") or 0)
+    c_nav = int(f.get("cit_rows_naver") or 0)
+    c_pubn = int(f.get("cit_rows_public") or 0)
+    ex_mix = f.get("cit_rows_examples") or []
+    ex_bits = " · ".join(
+        f"‘{m.get('question')}’ {m.get('listicle')}/{m.get('n')} ({pct_round(m.get('share'))})"
+        for m in ex_mix if m.get("slug"))
+    ex_links_mix = " ".join(qlink(m["slug"]) for m in ex_mix if m.get("slug"))
+    mat_rows = [
+        ("① 인용 행 총계",
+         f"{c_total:,}건 · 600답변 · 고유 도메인 {f.get('cit_rows_domain_count')}개 · 질문별 16~44건(중앙값 31)",
+         ""),
+        ("② 순위·추천 글 제목",
+         f"{pct_round(f.get('cit_rows_listicle_share'))} ({c_lis:,}/{c_total:,}) · 100개 질문 모두 1건 이상 · "
+         f"질문 {f.get('cit_rows_listicle_half_q')}/{f.get('n_questions')}은 절반 이상",
+         f'<span class="muted">예: {esc(ex_bits)}</span>'),
+        ("③ 네이버 계열",
+         f"{pct_round(f.get('cit_rows_naver_share'))} ({c_nav:,}/{c_total:,}) — domain에 naver.com",
+         ""),
+        ("④ 공공기관",
+         f"{pct_round(f.get('cit_rows_public_share'))} ({c_pubn}/{c_total:,}) · 인용 0건 질문 "
+         f"{f.get('cit_rows_public_zero_q')}/{f.get('n_questions')}",
+         ""),
+        ("⑤ 질문별 실측 예",
+         ex_bits + (" — 질문 기준선에서 질문별 성분표" if ex_bits else ""),
+         ex_links_mix),
+    ]
+    mat_html = "".join(
+        f'<li><span class="ledger-k">{esc(k)}</span><span class="ledger-dots" aria-hidden="true"></span>'
+        f'<span class="ledger-v">{esc(v)}</span>'
+        + (f' <span class="ledger-src">{lk}</span>' if lk else "") + '</li>'
+        for k, v, lk in mat_rows)
     return f"""
 <article class="page">
   <header class="page-head">
-    <p class="hook-kicker mono">6개 AI 실측 기준선 · 문장 원산지 포렌식</p>
+    <p class="hook-kicker mono">AI가 근거로 단 글 · 문장 원산지 포렌식</p>
     <p class="kicker"><span class="week-badge">감별 기준선 전표</span> · 측정 주 {esc(week)} · {f.get('n_questions')}질문 {f.get('n_responses')}응답 · 출처: GenRank.com</p>
     <h1>이번 주 감별 기준선 전표</h1>
-    <p class="lead">감열지 전표 행으로만 적었습니다(표·차트 없음). 모든 수치는 GenRank.com 공개 API v2 응답(측정 주 {esc(week)})에서 코드로 계산했고, 영수증의 <strong>실측 평균 대비 겹침 배수</strong> 판정과 홈 핵심 3줄이 이 전표를 읽습니다.</p>
+    <p class="lead">AI 추천의 원재료(AI들이 근거로 단 글)를 <strong>인용 행 {c_total:,}건</strong> 기준으로 먼저 적고, 표면·맹점 실측 기준선은 참고 절에 적었습니다(감열지 전표 행만, 표·차트 없음). 모든 수치는 GenRank.com 공개 API v2 응답(측정 주 {esc(week)})에서 코드로 계산했습니다.</p>
   </header>
   <section class="receipt sheet" aria-label="감별 기준선 전표">
     <header class="receipt-top">
@@ -1342,6 +1461,12 @@ def baseline_body(index, week: str) -> str:
       <p class="receipt-meta mono">NO. BASELINE · {f.get('n_questions')}질문 · {f.get('n_responses')}응답 · {f.get('n_categories')}카테고리 · 측정 주 {esc(week)} · 출처: GenRank.com</p>
     </header>
     <hr class="dash">
+    <h2 class="block-title">AI 추천의 원재료 <span class="label-sub">인용 행 {c_total:,}건 분모 통일</span></h2>
+    <ul class="ledger baseline-rows material-rows">{mat_html}</ul>
+    <p class="block-note">분류 기준(기계적 고정 규칙): 제목에 best·top·추천·순위·비교가 들어간 글(대소문자 무시) = 순위·추천글 · domain에 naver.com이 든 인용 = 네이버 계열 · citation type이 public인 인용 = 공공기관. 가치판단 없이 센 수치이며, 질문별 성분표는 각 <a href="/question/running-shoes-beginners-ko">질문 기준선</a> 페이지에 있습니다.</p>
+    <p class="block-note">각주: 고유 URL 917건 기준 리스트클 제목 43.8%(402건)는 인용 행 {c_total:,}건 기준 {pct_round(f.get('cit_rows_listicle_share'))}({c_lis:,}건)과 분모가 다릅니다 — 아래 ⑥ 행의 43.8%만 고유 URL 기준이며, 전면 수치는 인용 행 기준만 씁니다.</p>
+    <hr class="dash">
+    <h2 class="block-title">참고: AI 간 비교 지표 <span class="label-sub">v4까지 전면에 쓰던 지표 — 참고용</span></h2>
     <ul class="ledger baseline-rows">{row_html}</ul>
     <hr class="dash">
     <p class="block-note">산식: 1위 합의 = 질문별 6표면 1위 엔티티가 모두 같은지. TOP3 단일 표면 전용 = 완전 응답 질문({f.get('top3_complete_questions')}개)의 서로 다른 TOP3 이름 중 단 한 표면에서만 오른 비율. TOP3 Jaccard 평균 = 같은 질문 6표면 TOP3 집합 사이의 Jaccard 평균. 공통 인용 도메인 = 질문별 표면 인용 도메인 집합의 교집합. 단점·주의 = 응답 원문에 단점·주의·아쉬·한계·부족 중 하나가 있는 답변 비율.</p>
@@ -1388,6 +1513,8 @@ def status_body(index, conn, week: str, state: str = "") -> str:
       <li>고유 브랜드 {n_brands}개 · 이번 주 1위 변동 {n_flips}건 · 브랜드 overview {n_ov}개(질문별 6개 AI 표면 언급·함께 언급·4주 추이)</li>
       <li>실제 AI 답변 원문 저장 {len(index.question_results)}개 질문 · 카테고리 인용 도메인 {len(index.category_citation_domains)}개 카테고리 (수집분이 없으면 영수증에서 해당 블록을 생략합니다)</li>
       <li>v3 실측 기준선 스냅샷: {index.findings.get('n_questions')}질문 · {index.findings.get('n_responses')}답변 · 완전 응답 {index.findings.get('n_complete')}질문 · 카테고리 {index.findings.get('n_categories')}개 · 표면 {index.findings.get('n_models')}개 (findings_snapshot 사전집계, 요청 시 계산 0)</li>
+      <li>v5 근거 원재료 집계: 인용 행 {index.findings.get('cit_rows_total')}건 중 순위·추천글 {pct_round(index.findings.get('cit_rows_listicle_share'))} · 네이버 계열 {pct_round(index.findings.get('cit_rows_naver_share'))} · 공공기관 {pct_round(index.findings.get('cit_rows_public_share'))}({index.findings.get('cit_rows_public')}건, 인용 0건 질문 {index.findings.get('cit_rows_public_zero_q')}/{index.findings.get('n_questions')}) — 고유 URL 기준 각주는 /baseline</li>
+      <li>기기 기능(외부 API 0): 되묻기 3줄 <span class="mono">navigator.share</span> 공유 시트(미지원 시 클립보드 폴백) · PWA <span class="mono">/static/manifest.webmanifest</span>(<span class="mono">share_target</span> POST /sleuth · 아이콘 192·512)</li>
       <li>측정 실행: {run_items or "기록 없음"}</li>
     </ul>
     <hr class="dash">

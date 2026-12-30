@@ -11,6 +11,7 @@ computes the same values in memory.
 """
 from __future__ import annotations
 
+import html as html_lib
 import json
 import re
 import sqlite3
@@ -21,6 +22,104 @@ BLIND_TERMS = ("단점", "주의", "아쉬", "한계", "부족")
 BLIND_ANY = "단점·주의·아쉬·한계·부족"
 EXTRA_TERMS = ("가격", "취향", "용도")
 LISTICLE_WORDS = ("best", "top", "추천", "순위", "비교")
+# v5: citation-row based material mix (denominator = every citation row in question_results, 3,109 rows)
+CITATION_TITLE_MAX = 45
+V5_CITATION_KEYS = (
+    "cit_rows_total", "cit_rows_listicle", "cit_rows_listicle_share",
+    "cit_rows_naver", "cit_rows_naver_share", "cit_rows_public", "cit_rows_public_share",
+    "cit_rows_public_zero_q", "cit_rows_public_zero_rate", "cit_rows_listicle_half_q",
+    "cit_rows_domain_count", "cit_rows_public_questions", "cit_rows_examples",
+)
+V5_EXAMPLE_SLUGS = ("running-shoes-beginners-ko", "pets-cat-food-best-wet-food")
+NAVER_TYPES = ("naver.com", "naver.me")
+
+
+def _norm_domain(domain: str = "", url: str = "") -> str:
+    d = (domain or "").strip().lower()
+    if not d and url:
+        m = re.match(r"https?://([^/]+)", url or "")
+        d = m.group(1).lower() if m else ""
+    if d.startswith("www."):
+        d = d[4:]
+    return d
+
+
+def is_listicle_title(title: str) -> bool:
+    low = (title or "").lower()
+    return any(w in low for w in LISTICLE_WORDS)
+
+
+def is_naver_domain(domain: str, url: str = "") -> bool:
+    d = _norm_domain(domain, url)
+    return any(d == t or d.endswith("." + t) for t in NAVER_TYPES)
+
+
+def normalize_title(title: str, domain: str = "", url: str = "") -> str:
+    """v5 citation title normalization: unescape → control chars → whitespace → handle strip → 45-char clip.
+
+    Empty titles, URL-only titles and domain-only titles are dropped (return "").  Author/nickname
+    handles (@name) are removed; citation metadata carries no author field.  Output is escaped by the
+    renderer (render.esc) — this function never emits HTML.
+    """
+    t = html_lib.unescape(title or "")
+    t = re.sub(r"[\x00-\x1f\x7f\u200b-\u200d\ufeff]", " ", t)
+    t = re.sub(r"@[A-Za-z0-9_.]+", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t:
+        return ""
+    dom = _norm_domain(domain, url)
+    low = t.lower().strip(" /.-")
+    if low.startswith("http://") or low.startswith("https://"):
+        return ""
+    if dom and low in (dom, dom.split("/")[0], "www." + dom):
+        return ""
+    if len(t) > CITATION_TITLE_MAX:
+        t = t[: CITATION_TITLE_MAX - 1].rstrip() + "…"
+    return t
+
+
+def citation_mix_for(citations: list, *, max_titles: int = 3) -> dict:
+    """Per-question material mix counted on citation rows (v5 「근거 원재료」).
+
+    n        = citation rows (all citations of the question's 6 surfaces)
+    listicle = rows whose raw title contains best·top·추천·순위·비교 (case-insensitive)
+    naver    = rows whose domain is naver.com / naver.me (incl. subdomains)
+    public   = rows whose citation type == "public"
+    titles   = up to max_titles normalized public-document titles, listicle-type titles first,
+               de-duplicated by URL and by normalized title, each with its bare domain
+    """
+    n = listicle = naver = public = 0
+    seen_url: set[str] = set()
+    seen_title: set[str] = set()
+    cand_list: list[dict] = []
+    cand_other: list[dict] = []
+    for c in citations or []:
+        if not isinstance(c, dict):
+            continue
+        n += 1
+        raw_title = c.get("title") or ""
+        url = (c.get("url") or "").strip()
+        dom = _norm_domain(c.get("domain") or "", url)
+        kind = (c.get("type") or "").strip().lower()
+        l_flag = is_listicle_title(raw_title)
+        if l_flag:
+            listicle += 1
+        if is_naver_domain(c.get("domain") or "", url):
+            naver += 1
+        if kind == "public":
+            public += 1
+        norm = normalize_title(raw_title, domain=c.get("domain") or "", url=url)
+        if not norm:
+            continue
+        key = url or norm
+        if key in seen_url or norm in seen_title:
+            continue
+        seen_url.add(key)
+        seen_title.add(norm)
+        row = {"title": norm, "domain": dom, "listicle": l_flag}
+        (cand_list if l_flag else cand_other).append(row)
+    titles = (cand_list + cand_other)[:max_titles] if max_titles else []
+    return {"n": n, "listicle": listicle, "naver": naver, "public": public, "titles": titles}
 
 MODEL_NAMES = {
     "anthropic/claude-haiku-5.5": "Claude Haiku 5.5",
@@ -231,11 +330,39 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
     cit_unions: list[int] = []
     blind_zero_questions = 0
     q_blind_rates: list[float] = []
+    # v5: citation-row material mix across every question (denominator = all citation rows)
+    cr_total = cr_listicle = cr_naver = cr_public = 0
+    cr_pub_zero_q = cr_half_q = 0
+    cr_domains: set[str] = set()
+    cr_public_slugs: list[str] = []
+    cr_per_question: list[dict] = []
 
     for slug in slugs:
         q = questions[slug]
         surf_html = q["surfaces"]
         n_resp = len(surf_html)
+        q_cites: list[dict] = []
+        for _mid in ordered_models:
+            _s = surf_html.get(_mid)
+            if _s:
+                q_cites.extend(_s["citations"])
+        _mix = citation_mix_for(q_cites, max_titles=0)
+        cr_total += _mix["n"]
+        cr_listicle += _mix["listicle"]
+        cr_naver += _mix["naver"]
+        cr_public += _mix["public"]
+        if _mix["n"] and _mix["public"] == 0:
+            cr_pub_zero_q += 1
+        if _mix["n"] and _mix["listicle"] * 2 >= _mix["n"]:
+            cr_half_q += 1
+        if _mix["public"] > 0:
+            cr_public_slugs.append(slug)
+        for _c in q_cites:
+            _d = _norm_domain(_c.get("domain") or "", _c.get("url") or "")
+            if _d:
+                cr_domains.add(_d)
+        cr_per_question.append({"slug": slug, "question": q["text"], "n": _mix["n"],
+                                "listicle": _mix["listicle"], "naver": _mix["naver"], "public": _mix["public"]})
         # ---- TOP1 consensus
         tops = []
         for mid in ordered_models:
@@ -558,6 +685,24 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
             diff_examples.append(s)
     diff_examples = diff_examples[:2]
 
+    # v5: two example questions for the home ticker / baseline (fixed slugs when present, else top share)
+    _mix_by_slug = {m["slug"]: m for m in cr_per_question}
+    cr_example_rows: list[dict] = []
+    for _slug in V5_EXAMPLE_SLUGS:
+        _m = _mix_by_slug.get(_slug)
+        if _m and _m["n"]:
+            cr_example_rows.append(_m)
+    if len(cr_example_rows) < 2:
+        for _m in sorted(cr_per_question, key=lambda x: (-(x["listicle"] / x["n"] if x["n"] else 0), x["slug"])):
+            if len(cr_example_rows) >= 2:
+                break
+            if _m["n"] and _m not in cr_example_rows:
+                cr_example_rows.append(_m)
+    cr_examples = [{"slug": m["slug"], "question": m["question"], "n": m["n"],
+                    "listicle": m["listicle"],
+                    "share": round(m["listicle"] / m["n"], 4) if m["n"] else 0.0}
+                   for m in cr_example_rows[:2]]
+
     findings = {
         "week": week,
         "n_questions": n_q,
@@ -592,6 +737,20 @@ def compute(conn: sqlite3.Connection, week: str) -> dict:
         "listcle_count": listcle,
         "listcle_total": titles_total,
         "listcle_share": round(listcle / titles_total, 4) if titles_total else 0.0,
+        # v5: citation-row material mix (one denominator for every front page number)
+        "cit_rows_total": cr_total,
+        "cit_rows_listicle": cr_listicle,
+        "cit_rows_listicle_share": round(cr_listicle / cr_total, 4) if cr_total else 0.0,
+        "cit_rows_naver": cr_naver,
+        "cit_rows_naver_share": round(cr_naver / cr_total, 4) if cr_total else 0.0,
+        "cit_rows_public": cr_public,
+        "cit_rows_public_share": round(cr_public / cr_total, 4) if cr_total else 0.0,
+        "cit_rows_public_zero_q": cr_pub_zero_q,
+        "cit_rows_public_zero_rate": round(cr_pub_zero_q / n_q, 4) if n_q else 0.0,
+        "cit_rows_listicle_half_q": cr_half_q,
+        "cit_rows_domain_count": len(cr_domains),
+        "cit_rows_public_questions": cr_public_slugs,
+        "cit_rows_examples": cr_examples,
         "domain_count": len(ranked_doms),
         "top5_domain_share": round(top5 / dom_total, 4) if dom_total else 0.0,
         "top10_domain_share": round(top10 / dom_total, 4) if dom_total else 0.0,
@@ -698,6 +857,15 @@ def load_snapshot(conn: sqlite3.Connection, week: str) -> dict:
             except ValueError:
                 pass
         if out.get("n_questions"):
+            if all(k in out for k in V5_CITATION_KEYS):
+                return out
+            # stored snapshot predates a key set (e.g. v4 seed) — compute the same week and fill the gaps
+            try:
+                computed = compute(conn, week)["findings"]
+                for k in V5_CITATION_KEYS:
+                    out.setdefault(k, computed.get(k))
+            except Exception:
+                pass
             return out
     try:
         return compute(conn, week)["findings"]

@@ -98,8 +98,19 @@ def build_dict(seed_path: pathlib.Path | None = None) -> dict:
             for d in index.category_citation_domains.get(key, []):
                 if d not in domains:
                     domains.append(d)
+        f = index.findings or {}
+        material = {
+            "total": int(f.get("cit_rows_total") or 0),
+            "listicle": int(f.get("cit_rows_listicle") or 0),
+            "listicle_share": f.get("cit_rows_listicle_share", 0.0),
+            "naver": int(f.get("cit_rows_naver") or 0),
+            "naver_share": f.get("cit_rows_naver_share", 0.0),
+            "public": int(f.get("cit_rows_public") or 0),
+            "public_share": f.get("cit_rows_public_share", 0.0),
+            "public_zero_q": int(f.get("cit_rows_public_zero_q") or 0),
+        }
         return {"week": index.week, "variants": variants, "brands": brands, "cats": cats,
-                "citation_domains": domains}
+                "citation_domains": domains, "material": material}
     finally:
         conn.close()
 
