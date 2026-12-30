@@ -109,21 +109,23 @@ seed/flips.seed.json 공개 응답·집계만 · tests/ test_sleuth · test_site
 - **알려진 한계**: (1) 주간 자동 갱신(`--with-s4`)은 일요일 대회 키 일 한도 100회 안에서 추적 5개 카테고리+overview 질문(≤50질문)만 갱신하므로, 100질문 기준선 전수 갱신은 평일 수동 `--v3 --only-questions`로 보충합니다. (2) 표면 지문은 규칙 기반이며 문장을 바꿔 쓴 경우 미검출로 남습니다. (3) 조건어 카운트는 응답 원문의 단어 포함 여부(가격·취향·용도·단점류)로만 셉니다. (4) 무료 Render는 15분 유휴 후 슬립(첫 접속 콜드 스타트). (5) 순위·점수는 AI 답변에서 이름이 오른 정도이며 제품 품질·판매 순위가 아님.
 - **쓴 도구**: 설계·교차검증 Muse(`muse.ai`) · Google Gemini(Neon) · Pickle / 구현·검증 Pickle. 데이터는 GenRank.com 공개 API v2 응답만 사용, 외부 JS·CSS·CDN 없음. 폰트 Noto Sans KR·Noto Serif KR(SIL Open Font License).
 
-## 검증 로그 (라이브 `curl` 실측 — 2026-12-29 KST, 배포 후 갱신)
+## 검증 로그 (라이브 `curl` 실측 — 2026-12-30 KST, 커밋 `34eeaf1` 배포 후)
 
-- `GET /` → `200` · `<title>복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임?</title>` · `og:image https://copypaste-sleuth.onrender.com/og/home.png` · `canonical https://copypaste-sleuth.onrender.com/` · 첫 폴드 `fact-ticker`에 `99/100`·`14/100`·`30/100` 렌더
-- `GET /baseline` → `200` · `<title>이번 주 감별 기준선 전표 — 복붙 감별소</title>` · 9행(① 6개 AI 인용 출처 0겹침 질문 99/100 ② 6개 AI 1위 제각각 질문 14/100)
-- `GET /status` → `200` · `<title>데이터 출처·상태 — 복붙 감별소</title>` · `#states`·`#gallery`·Actions #6 링크 · `/static/shots/*.png` 200 image/png
-- `GET /chat` → `200` · `<title>카톡 단톡방 통째 검거 — 브라우저에서만 처리 · 복붙 감별소</title>` · `canonical …/chat`
-- `GET /sample/1` → `200` · `<title>샘플 1 · 지인 카톡 — 공유기·러닝화 추천 — 복붙 감별소</title>` · `next-loop` 3단·미리보기
-- `GET /question/running-shoes-beginners-ko` → `200` · `<title>러닝 입문자에게 좋은 러닝화는? — 6표면 1위 6곳 분산 | 복붙 감별소</title>` · `og:image …/og/question-running-shoes-beginners-ko.png` · `canonical …/question/running-shoes-beginners-ko` · lead `6개 AI가 꼽은 1위가 6개 모두 다름`
-- `GET /question/gaming-best-general` → `200` · `<title>요즘 재밌는 게임 추천해 줘 — 6표면 1위 6곳 분산 | 복붙 감별소</title>` · `og:image …/og/question-gaming-best-general.png`
-- 질문 페이지 **100/100 고유 title·description·og:image·canonical** (중복 0) · `sitemap.xml` **755 URL** 전부 200 (질문 104 = 100질문 + overview 질문 4 · 카테고리 635 · 브랜드 6 · 샘플 3 · 샘플 영수증 3 · `/`·`/chat`·`/status`·`/baseline`)
-- **라이브 실캡처 26장 갱신**(2026-12-29 `--url https://copypaste-sleuth.onrender.com`) — 모바일 390×844 실측값 동일(입력창 top 195 · 검거하기 bottom 353 · 티커 bottom 503 · 영수증 next-loop bottom 824) · 가로 넘침 0 · 44px 미만 터치 0 · JS 오류 0 · 실측 JSON `docs/v4-metrics.json`
-- `POST /sleuth` 샘플 1 → `303 /r/{id}` → `200` · `data-auto-vault` · `다음 행동 — AI 맹점 채우기` · `이 질문 6개 AI 중 단점 1/6 · 가격 5/6 · 취향 0/6 · 용도 4/6`
-- `POST /sleuth` (`mode=reply&parent={id}`, 친구 답장) → `303 /r/{reply}?parent={id}` → `200` · “친구 답장 맹점 보강 확인” · “사실만 판독하며 복붙·이어붙임을 단정하지 않습니다.”
+- `GET /` → `200` · `<title>복붙 감별소 — 친구가 카톡으로 보낸 그 추천, AI 복붙임?</title>` · `og:image https://copypaste-sleuth.onrender.com/og/home.png` · `canonical https://copypaste-sleuth.onrender.com/` · 첫 폴드 `fact-ticker`에 `3,109건`·`37.2%`·`26.6%`·`0.3%(10건)` + 예시 질문 인라인 링크(러닝화 입문 48.6% · 고양이 습식 48.4%) · meta description 첫머리 `600개 AI 응답에 달린 근거 출처 3,109건 중 37.2%` · 99/100·14/100·30/100·43.8 0
+- `GET /baseline` → `200` · `<title>이번 주 감별 기준선 전표 — 복붙 감별소</title>` · 「AI 추천의 원재료」 절(3,109건 · 37.2%(1,156) · 26.6%(826) · 0.3%(10/3,109) · 90/100 · 질문별 실측 예 17/35 48.6%·15/31 48.4% · 고유 URL 917건 기준 43.8% 각주) → 「참고: AI 간 비교 지표」(99/100·14/100 포함 ①~⑨)
+- `GET /status` → `200` · `<title>데이터 출처·상태 — 복붙 감별소</title>` · `#states`·`#gallery`·Actions #6 링크 · v5 원재료 집계·기기 기능 절 · `/static/shots/*.png` 200 image/png · 43.8 0
+- `GET /chat` → `200` · `<title>카톡 단톡방 통째 검거 — 브라우저에서만 처리 · 복붙 감별소</title>` · AI 추천의 원재료 한 줄(3,109건·37.2%·26.6%·0.3%(10건)) · `canonical …/chat`
+- `GET /sample/1` → `200` · `<title>샘플 1 · 지인 카톡 — 공유기·러닝화 추천 — 복붙 감별소</title>` · 첫 폴드 도장(`327~380px`) → 「근거 원재료」 성분표(`382~530px`: 31건 중 순위·추천글 16건(51.6%)·네이버 계열 7건(22.6%)·공공기관 0건 + 제목 3개) → AI 맹점(`533~570px`) → `next-loop` 3단 bottom `830px ≤ 844px` · `[카톡으로 보내기]` 공유 버튼 + 폴백 토스트
+- `GET /question/running-shoes-beginners-ko` → `200` · `<title>러닝 입문자에게 좋은 러닝화는? — 6표면 1위 6곳 분산 | 복붙 감별소</title>` · `og:image …/og/question-running-shoes-beginners-ko.png` · `canonical …/question/running-shoes-beginners-ko` · 본문 전면 「근거 원재료」 35건 중 17건(48.6%) · 네이버 12건(34.3%) · 공공기관 0건 + 제목 예시, 실측 기준선은 접힌 `q-baseline`
+- `GET /question/gaming-best-general` → `200` · `<title>요즘 재밌는 게임 추천해 줘 — 6표면 1위 6곳 분산 | 복붙 감별소</title>`
+- 질문 페이지 **100/100 고유 title·description·og:image·canonical** (중복 0) · 100/100 에 원재료 수치 · `sitemap.xml` 755 URL 유지(질문 104)
+- `GET /static/manifest.webmanifest` → `200 application/manifest+json; charset=utf-8` (name 복붙 감별소 · start_url / · display standalone · theme_color #161513 · share_target POST /sleuth · icons 192x192·512x512) · `GET /static/icon-192.png`·`/static/icon-512.png` → `200 image/png` (192×192·512×512)
+- **라이브 실캡처 26장 갱신**(2026-12-30 `--url https://copypaste-sleuth.onrender.com`) — 모바일 390×844 실측: 입력창 top 195 · 검거하기 bottom 353 · 샘플 칩 bottom 433 · 티커 bottom **503 ≤ 560** · 영수증 원재료 382~530 · next-loop bottom **830 ≤ 844** · 가로 넘침 0 · 44px 미만 터치 0 · JS 오류 0 · 검거함 기준선 1건 문구(`내 검거함 1건 · 기준선까지 2건 남음 — …`) · 실측 JSON `docs/v5-metrics.json`
+- `POST /sleuth` 샘플 1 → `303 /r/{id}` → `200` · `data-auto-vault`(origin_tier=hard · reply_checked=false) · `다음 행동 — AI 맹점 채우기` · `이 질문 6개 AI 중 단점 1/6 · 가격 5/6 · 취향 0/6 · 용도 4/6`
+- `POST /sleuth` (`mode=reply&parent={id}`, 친구 답장) → `303 /r/{reply}?parent={id}` → `200` · “친구 답장 맹점 보강 확인” · “사실만 판독하며 복붙·이어붙임을 단정하지 않습니다.” · `data-auto-vault` reply_checked=true
+- `POST /sleuth` (`text` 없이 `url` 만 — PWA share_target) → `303 /r/{url}` · 빈 입력 → `/?state=empty`
 - `GET /?state=empty|slow|error` → `200` · `GET /r/{매칭0건}` → `200` `[다시 붙여넣기]` 폼 · `GET /r/!!bad!!` → `404`
-- 구현 지점: `server/render.py:render_head()` · `server/app.py:_receipt()`(parent) · `_serve_static()`(shots 하위 폴더 허용) · `do_POST /sleuth`(mode=reply) · `common/findings.py:compute()`(cond_*·top1_all_different) · `scripts/screenshots.py`(v4 실측 JSON).
-- **제출 초안**: `scratch/submit_v4/desc.txt`(≤2,000자) · `ai.txt`(≤500자) · `체크리스트.md` — 2026-12-30 00:05 KST 자정 재제출용.
+- 구현 지점: `common/findings.py:citation_mix_for()·normalize_title()·compute()`(cit_rows_*) · `server/sleuth.py:Index.citation_mix·analyze(origin_mix)·vault_payload(origin_tier·reply_checked)` · `server/render.py:_origin_mix_html()·_v3_top_block()·home_body()·question_body()·baseline_body()·chat_page_body()·_next_loop_html()` · `server/app.py:MIME(.webmanifest)·_home/_baseline/_chat desc·do_POST url 폴백` · `server/static/app.js:vaultBaseline()·baselineText()·[data-share]` · `scripts/make_icons.py`.
+- **제출 초안 v5**: `scratch/submit_v5/desc_v5.txt`(1,972자 ≤ 2,000) · `ai_tools_v5.txt`(402자 ≤ 500) — 2026-12-31 00:05 KST 재제출용.
 
 출처: GenRank.com — 측정 주 2026-12-27 공개 API v2 응답. GenRank.com 순위는 AI 답변에서 이름이 오른 정도를 잰 것이며 제품의 품질이나 판매 순위가 아닙니다.
